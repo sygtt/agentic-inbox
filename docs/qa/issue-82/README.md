@@ -21,6 +21,12 @@ with the correction. Selection belongs to the new redirect route so existing
 desktop row-click and mobile history behavior are unchanged. Inverting the
 consumer consent condition also makes the focused tests fail.
 
+URL-selected detail now uses the existing thread-aware read handler at either
+viewport width, including messages outside the loaded list. Composing, stale
+selection and repeated detail callbacks remain excluded. The desktop regression
+assertion fails before this correction and passes afterward; row-click and
+history selection behavior are unchanged.
+
 Commands: `npm test`, `npm run typecheck`, `npm run build`,
 `npm run license:check`, `git diff --check origin/main...HEAD`,
 `npx tsc -p tsconfig.notifications.jsonc`, and

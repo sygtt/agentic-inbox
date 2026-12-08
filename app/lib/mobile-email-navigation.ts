@@ -40,7 +40,6 @@ export function getMobileArchiveSuccessAction({
 }
 
 export function shouldMarkUrlSelectedEmailRead({
-	isMobileViewport,
 	isComposing,
 	urlSelectedEmailId,
 	selectedEmailId,
@@ -54,8 +53,7 @@ export function shouldMarkUrlSelectedEmailRead({
 	emailId: string;
 	lastMarkedEmailId: string | null;
 }): boolean {
-	return isMobileViewport &&
-		!isComposing &&
+	return !isComposing &&
 		urlSelectedEmailId === emailId &&
 		selectedEmailId === emailId &&
 		lastMarkedEmailId !== emailId;

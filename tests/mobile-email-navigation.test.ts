@@ -68,7 +68,7 @@ test("only closes async email actions while their email remains selected", () =>
 	assert.equal(isEmailStillSelected(null, "email-a"), false);
 });
 
-test("allows URL-selected email read marking only for active mobile detail", () => {
+test("allows URL-selected email read marking only for active detail on either viewport", () => {
 	const selection = {
 		isMobileViewport: true,
 		isComposing: false,
@@ -79,8 +79,9 @@ test("allows URL-selected email read marking only for active mobile detail", () 
 	};
 	assert.equal(shouldMarkUrlSelectedEmailRead(selection), true);
 	assert.equal(shouldMarkUrlSelectedEmailRead({ ...selection, isComposing: true }), false);
-	assert.equal(shouldMarkUrlSelectedEmailRead({ ...selection, isMobileViewport: false }), false);
+	assert.equal(shouldMarkUrlSelectedEmailRead({ ...selection, isMobileViewport: false }), true);
 	assert.equal(shouldMarkUrlSelectedEmailRead({ ...selection, selectedEmailId: null }), false);
+	assert.equal(shouldMarkUrlSelectedEmailRead({ ...selection, urlSelectedEmailId: "other" }), false);
 	assert.equal(shouldMarkUrlSelectedEmailRead({ ...selection, lastMarkedEmailId: "selected" }), false);
 });
 
