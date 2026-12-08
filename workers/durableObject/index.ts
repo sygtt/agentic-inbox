@@ -4,6 +4,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { finishInbound, isPendingInbound } from "../notifications/lifecycle";
 import { DurableObject } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { eq, and, or, asc, desc, sql } from "drizzle-orm";
@@ -656,6 +657,14 @@ export class MailboxDO extends DurableObject<Env> {
 
 	// ── Single email operations (Drizzle) ──────────────────────────
 
+	async getNotificationSource(id: string) {
+		return ([...this.ctx.storage.sql.exec(
+			`SELECT e.id, e.folder_id, e.date, e.subject, e.sender, e.body, a.features_json
+			 FROM emails e JOIN folders f ON f.id = e.folder_id
+			 LEFT JOIN email_triage_analysis a ON a.email_id = e.id WHERE e.id = ?`, id,
+		)] as unknown as import("../notifications/context").NotificationSource[])[0] ?? null;
+	}
+
 	async getEmail(id: string) {
 		const email = this.db
 			.select()
@@ -868,15 +877,20 @@ export class MailboxDO extends DurableObject<Env> {
 		return persistEmailDisposition(this.ctx.storage, id, value, provenance);
 	}
 
-	async applyEmailTriageResult(id: string, result: PersistedEmailTriageResult) {
-		const config = readTriagePolicy(this.ctx.storage);
-		const predictedDisposition = decideDisposition(result.features, config.policy);
-		const persisted = persistEmailTriageResult(this.ctx.storage, id, {
-			...result,
-			predictedDisposition,
-			policyVersion: TRIAGE_POLICY_VERSION + config.revision,
+	async applyEmailTriageResult(id: string, result: PersistedEmailTriageResult, receiptToken?: string) {
+		return this.ctx.storage.transactionSync(() => {
+			const config = readTriagePolicy(this.ctx.storage);
+			const predictedDisposition = decideDisposition(result.features, config.policy);
+			const persisted = persistEmailTriageResult(this.ctx.storage, id, {
+				...result,
+				predictedDisposition,
+				policyVersion: TRIAGE_POLICY_VERSION + config.revision,
+			});
+			return persisted ? {
+				...persisted, predictedDisposition,
+				notificationOutcome: finishInbound(this.ctx.storage, id, receiptToken, predictedDisposition),
+			} : null;
 		});
-		return persisted ? { ...persisted, predictedDisposition } : null;
 	}
 
 	async archiveAutoFiledEmailIfInInbox(id: string) {
@@ -900,8 +914,12 @@ export class MailboxDO extends DurableObject<Env> {
 		return reapplyTriagePolicy(this.ctx.storage, ids, expectedRevision);
 	}
 
-	async markEmailTriageFailed(id: string) {
-		return persistEmailTriageFailure(this.ctx.storage, id);
+	async markEmailTriageFailed(id: string, receiptToken?: string) {
+		return this.ctx.storage.transactionSync(() => {
+			if (receiptToken && !isPendingInbound(this.ctx.storage, id, receiptToken)) return null;
+			const marker = persistEmailTriageFailure(this.ctx.storage, id);
+			return marker ? { ...marker, notificationOutcome: finishInbound(this.ctx.storage, id, receiptToken, null) } : null;
+		});
 	}
 
 	async getEmailTriageAnalysis(id: string) {
@@ -1366,6 +1384,7 @@ export class MailboxDO extends DurableObject<Env> {
 		folder: string,
 		email: EmailData,
 		attachments: AttachmentData[],
+		inboundReceiptToken?: string,
 	) {
 		// Resolve folder name or ID to the actual folder ID.
 		const folderRow = this.db
@@ -1414,6 +1433,9 @@ export class MailboxDO extends DurableObject<Env> {
 
 		if (attachments.length > 0) {
 			this.db.insert(schema.attachments).values(attachments).run();
+		}
+		if (inboundReceiptToken) {
+			this.ctx.storage.sql.exec("INSERT INTO inbound_notification_receipts (email_id, receipt_token) VALUES (?, ?)", email.id, inboundReceiptToken);
 		}
 	}
 }

@@ -24,6 +24,8 @@ export default function SettingsRoute() {
 	const [displayName, setDisplayName] = useState("");
 	const [agentPrompt, setAgentPrompt] = useState("");
 	const [showSendingActions, setShowSendingActions] = useState(true);
+	const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+	const [includeVerificationCodes, setIncludeVerificationCodes] = useState(false);
 	const [isSaving, setIsSaving] = useState(false);
 
 	useEffect(() => {
@@ -31,6 +33,8 @@ export default function SettingsRoute() {
 			setDisplayName(mailbox.settings?.fromName || mailbox.name || "");
 			setAgentPrompt(mailbox.settings?.agentSystemPrompt || "");
 			setShowSendingActions(mailbox.settings?.showSendingActions !== false);
+			setNotificationsEnabled(mailbox.settings?.notificationsEnabled === true);
+			setIncludeVerificationCodes(mailbox.settings?.includeVerificationCodes === true);
 		}
 	}, [mailbox]);
 
@@ -41,6 +45,8 @@ export default function SettingsRoute() {
 			...mailbox.settings,
 			fromName: displayName,
 			showSendingActions,
+			notificationsEnabled,
+			includeVerificationCodes,
 			agentSystemPrompt: agentPrompt.trim() || undefined,
 		};
 		try {
@@ -96,6 +102,12 @@ export default function SettingsRoute() {
 				<div className="rounded-lg border border-kumo-line bg-kumo-base p-5">
 					<Checkbox label="Show sending actions" checked={showSendingActions} onCheckedChange={(checked) => setShowSendingActions(checked === true)} disabled={isSaving} />
 					<p className="mt-2 text-xs text-kumo-subtle">Show compose, reply, forward and draft editing actions for this mailbox. Drafts remain readable. This does not disable sending APIs.</p>
+				</div>
+
+				<div className="rounded-lg border border-kumo-line bg-kumo-base p-5 space-y-3">
+					<Checkbox label="Enable notifications" checked={notificationsEnabled} onCheckedChange={(checked) => setNotificationsEnabled(checked === true)} disabled={isSaving} />
+					<Checkbox label="Include verification codes" checked={includeVerificationCodes} onCheckedChange={(checked) => setIncludeVerificationCodes(checked === true)} disabled={isSaving || !notificationsEnabled} />
+					<p className="text-xs text-kumo-subtle">Notifications require a separately configured notification service. Verification codes are excluded by default.</p>
 				</div>
 
 				{/* Agent System Prompt */}

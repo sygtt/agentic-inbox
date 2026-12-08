@@ -4,6 +4,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { enqueueInboundNotification } from "../notifications/producer";
 import { AIChatAgent } from "@cloudflare/ai-chat";
 import {
 	streamText,
@@ -320,6 +321,7 @@ export class EmailAgent extends AIChatAgent<any> {
 				const emailData = await request.json() as {
 					mailboxId: string;
 					emailId: string;
+					receiptToken?: string;
 					sender: string;
 					subject: string;
 					threadId: string;
@@ -346,6 +348,7 @@ export class EmailAgent extends AIChatAgent<any> {
 	async handleNewEmail(emailData: {
 		mailboxId: string;
 		emailId: string;
+		receiptToken?: string;
 		sender: string;
 		subject: string;
 		threadId: string;
@@ -353,6 +356,7 @@ export class EmailAgent extends AIChatAgent<any> {
 		const env = this.env as Env;
 		const stub = getMailboxStub(env, emailData.mailboxId);
 
+		let persisted: Awaited<ReturnType<typeof stub.applyEmailTriageResult>>;
 		try {
 			const email = (await stub.getEmail(emailData.emailId)) as EmailFull | null;
 			if (!email) return { status: "email_not_found" };
@@ -366,26 +370,31 @@ export class EmailAgent extends AIChatAgent<any> {
 				state,
 			);
 			const predictedDisposition = decideDisposition(triage.features);
-			const persisted = await stub.applyEmailTriageResult(emailData.emailId, {
+			persisted = await stub.applyEmailTriageResult(emailData.emailId, {
 				...triage,
 				predictedDisposition,
 				schemaVersion: TRIAGE_SCHEMA_VERSION,
 				policyVersion: TRIAGE_POLICY_VERSION,
-			});
+			}, emailData.receiptToken);
 
 			if (!persisted) return { status: "email_not_found" };
-			const outcome = {
-				status: "triaged",
-				predictedDisposition: persisted.predictedDisposition,
-				dispositionApplied: persisted.dispositionApplied,
-			};
-			await archiveAutoFiledEmail(stub, emailData.emailId, outcome);
-			return outcome;
 		} catch (e) {
 			return handleTriageFailure(
 				e,
-				() => stub.markEmailTriageFailed(emailData.emailId),
+				async () => {
+					const marker = await stub.markEmailTriageFailed(emailData.emailId, emailData.receiptToken);
+					await enqueueInboundNotification(env, emailData.mailboxId, emailData.emailId, marker?.notificationOutcome);
+					return marker;
+				},
 			);
 		}
+		const outcome = {
+			status: "triaged",
+			predictedDisposition: persisted.predictedDisposition,
+			dispositionApplied: persisted.dispositionApplied,
+		};
+		await enqueueInboundNotification(env, emailData.mailboxId, emailData.emailId, persisted.notificationOutcome);
+		await archiveAutoFiledEmail(stub, emailData.emailId, outcome);
+		return outcome;
 	}
 }

@@ -4,6 +4,8 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { enqueueInboundNotification } from "./notifications/producer";
+import { MailboxSettingsSchema, saveMailboxSettings } from "./notifications/settings";
 import { registerAppearanceRoutes } from "./lib/appearance-api";
 import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
@@ -41,7 +43,7 @@ type AppContext = Context<MailboxContext>;
 const CreateMailboxBody = z.object({
 	email: z.string().email(),
 	name: z.string().min(1),
-	settings: z.record(z.any()).optional(), // unvalidated — agentSystemPrompt goes straight to AI
+	settings: MailboxSettingsSchema.optional(),
 });
 
 const DraftBody = z.object({
@@ -140,10 +142,10 @@ app.get("/api/v1/mailboxes/:mailboxId", async (c) => {
 
 app.put("/api/v1/mailboxes/:mailboxId", async (c) => {
 	const mailboxId = c.req.param("mailboxId")!;
-	const { settings } = (await c.req.json()) as { settings: Record<string, unknown> };
-	const key = `mailboxes/${mailboxId}.json`;
-	if (!(await c.env.BUCKET.head(key))) return c.json({ error: "Not found" }, 404);
-	await c.env.BUCKET.put(key, JSON.stringify(settings));
+	const parsed = z.object({ settings: MailboxSettingsSchema }).safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: "Invalid mailbox settings" }, 400);
+	const settings = await saveMailboxSettings(c.env.BUCKET, mailboxId, parsed.data.settings);
+	if (!settings) return c.json({ error: "Not found" }, 404);
 	return c.json({ id: mailboxId, name: mailboxId, email: mailboxId, settings });
 });
 
@@ -428,6 +430,7 @@ async function receiveEmail(event: InboundEmailEvent, env: Env, ctx: ExecutionCo
 	}
 
 	const messageId = crypto.randomUUID();
+	const receiptToken = crypto.randomUUID();
 
 	const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailboxId));
 
@@ -464,17 +467,21 @@ async function receiveEmail(event: InboundEmailEvent, env: Env, ctx: ExecutionCo
 		body: parsedEmail.html || parsedEmail.text || "",
 		in_reply_to: inReplyTo, email_references: emailReferences.length > 0 ? JSON.stringify(emailReferences) : null,
 		thread_id: threadId, message_id: originalMessageId, raw_headers: JSON.stringify(parsedEmail.headers),
-	}, attachmentData);
+	}, attachmentData, receiptToken);
 
 	ctx.waitUntil(handleTriageTriggerFailure(
 		() => {
 			const agentStub = env.EMAIL_AGENT.get(env.EMAIL_AGENT.idFromName(mailboxId));
 			return agentStub.fetch(new Request("https://agents/onNewEmail", {
 				method: "POST", headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ mailboxId, emailId: messageId, sender: (parsedEmail.from?.address || "").toLowerCase(), subject: parsedEmail.subject || "", threadId }),
+				body: JSON.stringify({ mailboxId, emailId: messageId, receiptToken, sender: (parsedEmail.from?.address || "").toLowerCase(), subject: parsedEmail.subject || "", threadId }),
 			}));
 		},
-		() => stub.markEmailTriageFailed(messageId),
+		async () => {
+			const marker = await stub.markEmailTriageFailed(messageId, receiptToken);
+			await enqueueInboundNotification(env, mailboxId, messageId, marker?.notificationOutcome);
+			return marker;
+		},
 	));
 }
 

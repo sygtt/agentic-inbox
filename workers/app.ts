@@ -15,6 +15,7 @@ import { getTrashCutoff, TRASH_PURGE_BATCH_SIZE } from "./lib/trash";
 import { EmailMCP } from "./mcp";
 import type { Env } from "./types";
 
+export { NotificationService } from "./notifications/rpc";
 export { MailboxDO } from "./durableObject";
 export { EmailAgent } from "./agent";
 export { EmailMCP } from "./mcp";
