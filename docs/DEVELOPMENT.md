@@ -645,3 +645,69 @@ and never send the optional display-only code to an AI model. Production consent
 must remain OFF until that consumer is reviewed and configured. Queue resources,
 DLQ policy, secrets and deployment need separate approval; none are performed by
 these tests. See ARCHITECTURE for registration-loss and duplicate-delivery limits.
+
+## Independent notification Worker verification (Phase 2)
+
+Use the same root lockfile/dependencies. No new npm dependency or credentials are
+needed. The tests generate synthetic token/chat/code values in memory, mock
+Telegram, and exercise the actual local SQLite DO with Miniflare/workerd:
+
+```bash
+node --experimental-strip-types --test tests/notification-delivery.test.ts
+npx tsc -p tsconfig.notifications.jsonc
+npx wrangler deploy --dry-run --config wrangler.notifications.jsonc --outdir dist/notifications
+npm test
+npm run typecheck
+npm run build
+npm run license:check
+git diff --check
+```
+
+`deploy --dry-run` bundles locally; do not omit `--dry-run` without separate
+production approval. Use Node 24 or another version with `node:sqlite` and the
+existing test APIs. No Token/Chat ID environment variables or local secret files
+are required. The production credential provider intentionally returns no
+integration until Phase 3. Resource creation, Secret changes and live Telegram
+sends are separate approvals, not part of these commands.
+
+Configuration review before any approved release:
+
+- Use `wrangler.notifications.jsonc` separately from the inbox Worker; review its
+  SQLite class migration, Queue/DLQ names, scheduled cleanup and private service
+  entrypoint. Never bind the public/default inbox fetch handler instead.
+- Replace only the trusted `APP_ORIGIN` example with the Access-protected app
+  origin (HTTPS, no path, query, credentials or fragment). Keep Workers.dev and
+  preview URLs disabled for the delivery Worker. Keep notification consent OFF
+  until Phases 1–3 and the deployment have been reviewed.
+- The inbox producer configuration example above and the consumer must name the
+  same source queue. The dedicated DLQ has no consumer; it is not durable archive
+  storage. Creating/deploying these resources is not authorized by this file.
+- Queue `max_retries: 5` bounds even unknown schemas and processing/credential
+  failures. An early terminal ledger result consumes remaining Queue retries
+  without another send, then goes to the DLQ. Do not blindly redrive the DLQ.
+- Current official docs: [batch/retry/delay rules](https://developers.cloudflare.com/queues/configuration/batching-retries/),
+  [DLQ behavior](https://developers.cloudflare.com/queues/configuration/dead-letter-queues/),
+  [Queue limits](https://developers.cloudflare.com/queues/platform/limits/),
+  [SQLite DO storage](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/),
+  [Telegram sendMessage](https://core.telegram.org/bots/api#sendmessage),
+  [copy buttons](https://core.telegram.org/bots/api#copytextbutton).
+  Reviewed 2026-12-09: retry delay max 24 hours; unconsumed DLQ defaults to four
+  days. Queue retention is configurable and must be reviewed before deployment;
+  the ledger's 30 days covers up to 14 days each for source/DLQ, but the consumer
+  intentionally never sends events over seven days old. Retention and supported
+  client copy-button behavior are operational limits, not unlimited recovery.
+
+Recovery/rollback: keep consent OFF or stop the consumer through an approved
+configuration change, then revert the Phase 2 source/config on its own Worker.
+The existing inbox/producer and MailboxDO schema are unaffected. Preserve the
+SQLite ledger and its tombstones; deleting them can permit duplicates. No reverse
+migration or resource deletion is required. Phase 3 must supply the encrypted
+credential provider; Phase 5 adds selective operational recovery. Until then,
+inspect Queue/DLQ metrics with authorized tools and retain identifier-only records;
+do not perform unconditional replay or paste message/credential data into logs.
+
+Local tests verify links and current-folder resolution, payload copy metadata,
+concurrency, retries, lease recovery and expired-code behavior. Real desktop/mobile
+Telegram copy actions, Cloudflare Access sign-in redirects, deployed cross-Worker
+bindings, actual Queue/DLQ transitions and live sends still require separately
+approved verification. Mock/local checks do not establish those behaviors.

@@ -1183,3 +1183,28 @@ receipt table in place, with no deletion or reverse migration. Legacy versions
 ignore the extra JSON settings and table. Do not enable notifications until the
 consumer integration is reviewed. Prefer an upstream equivalent if it preserves
 consent, masking and terminal-outcome semantics.
+
+## Independent Telegram delivery foundation (Issue #82)
+
+An isolated Queue consumer and SQLite-backed `NotificationDO` provide notification
+formatting, latest-consent checks, generation/cutoff gating, atomic claim/leases,
+individual acknowledgement/retry and bounded Telegram error handling. This keeps
+provider latency and failures outside inbound mail/triage. A new Access-protected
+stable message-ID UI route resolves the current folder after moves. Optional
+selected verification codes expire five minutes after receive and use Telegram's
+copy button; code-masked fields are always used otherwise. No AI summary yet.
+
+Main areas: `workers/notification-delivery/`, `wrangler.notifications.jsonc`,
+`tsconfig.notifications.jsonc`, `shared/email-link.ts`, `app/routes.ts` and the
+small email-ID redirect route, plus synthetic/local tests. The independent DO
+migration creates only a delivery ledger. Existing MailboxDO data/migrations,
+triage and Access are unchanged. No new dependencies or production credentials.
+
+The credential provider is intentionally disconnected (`getIntegration` returns
+`null`) pending Phase 3's encrypted pairing. There is no permanent token/chat
+configuration fallback. See ARCHITECTURE/DEVELOPMENT for 7-day replay/30-day
+retention, generation semantics, bounded errors/DLQ, rollback and unresolved
+exactly-once/enqueue-loss limits. Do not enable production until Phase 3 and
+separately authorized resource/secret/deployment work have been reviewed.
+Upstream conflict risk is low: only the route list touches an upstream module;
+all delivery infrastructure is separate and can be reverted independently.
