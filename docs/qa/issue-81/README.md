@@ -5,7 +5,7 @@ Verified locally on 2026-12-08 UTC, using Node 24.11.1 and the committed npm
 lockfile (`npm ci --ignore-scripts`). No production resource, provider call,
 real email, external message or Telegram delivery was used.
 
-- `npm test`: 187 passed, 0 failed, including 14 notification checks/subchecks.
+- `npm test`: 188 passed, 0 failed, including 15 notification checks/subchecks.
 - `npm run typecheck`, `npm run build`, `npm run license:check`, and
   `git diff --check`: exit 0.
 - Local Miniflare/workerd exercises actual MailboxDO SQL and named RPC, with the
@@ -15,7 +15,9 @@ real email, external message or Telegram delivery was used.
   enqueue-failure separation and private RPC mailbox boundaries.
 - The SQLite upgrade test preserves existing email without backfilling receipts.
 - OTP tests generate synthetic digits at runtime and verify masking before text
-  limits, decimal/hex entity-encoded subject/sender/plain-text body content, both consent settings, and rejection of an inconsistent ID/value pair.
+  limits, decimal/hex entity-encoded subject/sender/plain-text body content,
+  double-encoded HTML and split-inline candidates, hidden-element/attribute filtering, both consent
+  settings, and rejection of an inconsistent ID/value pair.
 - Component tests cover loading/error states, OTP disabled while notifications
   are OFF, successful settings merge, reset-to-default through JSON serialization and R2 merge, and failed save without saved-state changes.
 - A consent-guard mutation (invert the producer's notifications-enabled check)

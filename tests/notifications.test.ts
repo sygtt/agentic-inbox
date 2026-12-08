@@ -266,6 +266,23 @@ test("RPC masks entity-encoded codes in subjects, senders and plain-text bodies"
 	}
 });
 
+test("RPC preserves HTML text filtering and masks double-encoded and split-inline code candidates", async () => {
+	const code = String(200000 + 34567);
+	const encoded = [...code].map((digit) => `&amp;#${digit.charCodeAt(0)};`).join("");
+	const email: any = { id: emailId, folder_id: "inbox", date: receivedAt, subject: "Verification", sender: "sender@example.net", body: `<head><title>Hidden title</title></head><template>Hidden template</template><script>Hidden script</script ><p title="1 > 0">Code ${encoded}</p>`, features_json: JSON.stringify({ verificationCodeCandidateId: "candidate_1", verificationCodeCandidateValue: code }) };
+	for (const body of [email.body, `<p>Code <span>${code.slice(0, 3)}</span><span>${code.slice(3)}</span></p>`]) {
+		email.body = body;
+		assert.equal(triage.buildInboundTriageState(email).email.verificationCodeCandidates[0]?.value, code);
+		for (const include of [false, true]) {
+			const env: any = { BUCKET: bucket({ notificationsEnabled: true, includeVerificationCodes: include }), MAILBOX: { idFromName: (id: string) => id, get: () => ({ getNotificationSource: async () => email }) } };
+			const context = await readNotificationContext(env, mailboxId, emailId);
+			assert.ok(context);
+			assert.equal(context.verificationCode, include ? code : undefined);
+			assert.equal(context.plainText, "Code [verification code]");
+		}
+	}
+});
+
 test("additive migration preserves old mail without backfilling receipt eligibility", () => {
 	const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 	const database = new DatabaseSync(":memory:");
