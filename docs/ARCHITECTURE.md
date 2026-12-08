@@ -713,3 +713,81 @@ and current OTP consent, and use only masked fields for any future AI summary.
 The read is a snapshot, not an atomic consent lock spanning external delivery.
 Keep notifications OFF in production until the separately reviewed consumer and
 bindings are ready; Phase 1 does not configure or deploy those resources.
+
+## Telegram delivery Worker (Phase 2, Issue #82)
+
+`wrangler.notifications.jsonc` defines an independent Worker with no public
+application routes, a Queue consumer, a DLQ destination, and one SQLite-backed
+`NotificationDO` named `telegram`. It has no mailbox binding or mailbox schema
+migration. The only inbox capability is the existing private named
+`NotificationService` Service Binding. Public mail and stable-ID links continue
+to require the existing Cloudflare Access boundary.
+
+`workers/notification-delivery/` validates the exact version-1 identifier contract,
+including its deterministic event ID and outcome consistency. Unknown schemas
+retry into the configured DLQ; individual messages are acknowledged/retried so a
+failed sibling cannot replay a successful one. Events older than seven days or
+more than one minute in the future are discarded without sending. Queue events
+contain no content or destination credentials.
+
+The dedicated SQLite `notification_deliveries` table stores only event ID,
+status (`pending`, `sending`, `delivered`, `skipped`, `failed`), attempts, random
+claim owner, lease deadline, integration generation, update/delivery timestamps
+and an allowlisted failure reason. Claims execute synchronously in a transaction;
+concurrent RPC callers get one owner. Expired leases can be recovered, but the
+old owner cannot bind a generation, send after its final ownership check, or
+update the new owner's row. The last check renews a 60-second lease before a
+10-second abortable Telegram request. A duplicate Queue event cannot overwrite
+a terminal row. Pending rate-limit/backoff deadlines also block early claims.
+
+`CredentialProvider.getIntegration()` is the narrow seam for Phase 3's encrypted
+integration storage. The current `NotificationDO` always returns `null`: delivery
+is deliberately disabled until that phase supplies a verified bot/private-chat
+pair. There is no environment-token fallback, UI, pairing, credential persistence
+or active Telegram integration in this phase. Synthetic tests supply that seam
+without contacting Telegram. A future provider must change the generation on
+every credential/destination activation and keep `activatedAt` trustworthy.
+
+Before sending, the consumer reads current inbox settings/existence and the
+integration twice. Missing integration, notification OFF, deleted mail, Trash,
+Spam, Draft/Sent, mismatching mailbox/email, or mail/outcomes predating activation
+are skipped. Retries stay bound to their first integration generation. A changed
+generation, destination, credential or activation snapshot cancels the attempt.
+Consent, generation and ownership are checked as close to send as practical;
+these reads cannot atomically cancel an external request already in flight.
+
+Plain-text notifications contain a Japanese disposition label (explicit
+classification-failure fallback), code-masked subject/sender, receive timestamp
+and a trusted deployment-origin stable-ID link. No body or AI summary is sent.
+No Markdown/HTML parse mode is used; field lengths/control characters and embedded
+links are restricted, and link previews are disabled. An explicit, selected and
+validated RPC display code appears before the other fields with a `copy_text`
+button only for successful triage, both consent flags ON, and a receive age
+strictly below five minutes (never a future receive time). Failure/unconfirmed/
+expired codes remain absent. Masked RPC content is used regardless of code display.
+
+`/mailbox/:mailboxId/email/:emailId` resolves the current folder through the
+Access-protected email API, then replaces the browser location with the existing
+`/mailbox/:mailboxId/emails/:folder?email=:emailId` detail URL. Mailbox, folder and
+email IDs are encoded separately. Opening the original notification after a move
+therefore resolves its current location; deletion shows an error and inbox link.
+A move concurrent with resolution remains possible, as with existing UI links.
+
+Telegram fetches target only `https://api.telegram.org/bot…/sendMessage`, reject
+redirects, abort after ten seconds, bound response size to 32 KiB and never log
+the URL, content, token, chat ID or raw error/response. Successful replies must
+identify the configured private chat. HTTP/API 429 uses `retry_after` (up to the
+Queue's 24-hour delay limit); temporary errors use bounded 30/60/120/240/480-second
+backoff, with at most five attempts recorded by the ledger. Authentication/chat
+rejections fail terminally without more send attempts. Failed/unknown messages
+continue Queue retries **without sending** until Queue routes them to the DLQ
+(`max_retries: 5`). No separate DLQ consumer or automatic replay is configured.
+
+Tombstones are retained 30 days after last update, exceeding the seven-day replay
+window and the maximum configured Queue/DLQ retention combination of 28 days.
+A daily notification-only scheduled handler removes older ledger rows; it does
+not delete mail. Expired events still cannot send after tombstone cleanup. Never
+shorten retention below the approved replay/Queue/DLQ window. A Telegram success
+followed by a crash before marking `delivered` can result in a duplicate on lease
+recovery: exactly-once is not guaranteed. Phase 1 enqueue loss is unchanged;
+transactional outbox/recovery observability remains Phase 5.
