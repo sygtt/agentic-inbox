@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import { notificationSettings, type NotificationEmailContext } from "../../shared/notifications.ts";
-import { stripHtmlToText } from "../lib/email-content.ts";
+import { normalizeVerificationCodeText } from "../../shared/verification-code.ts";
 import { buildInboundTriageState } from "../lib/email-triage.ts";
 
 const MailboxId = z.string().max(254).email().refine((id) => id === id.toLowerCase() && !/[\\/\x00-\x20]/.test(id));
@@ -38,7 +38,7 @@ function verifiedCode(email: NotificationSource): string | undefined {
 }
 
 function maskedText(value: string | null, limit: number, code?: string): string {
-	let text = stripHtmlToText(value ?? "");
+	let text = normalizeVerificationCodeText(value ?? "");
 	if (code) text = text.replaceAll(code, "[verification code]");
 	// Mask every numeric candidate before truncating, including beyond the triage candidate limit.
 	return text.replace(/\d{4,}/g, "[verification code]").slice(0, limit);

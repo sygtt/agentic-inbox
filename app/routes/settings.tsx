@@ -47,7 +47,7 @@ export default function SettingsRoute() {
 			showSendingActions,
 			notificationsEnabled,
 			includeVerificationCodes,
-			agentSystemPrompt: agentPrompt.trim() || undefined,
+			agentSystemPrompt: agentPrompt.trim(),
 		};
 		try {
 			await updateMailboxMutation.mutateAsync({ mailboxId, settings });

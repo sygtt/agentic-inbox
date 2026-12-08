@@ -247,6 +247,25 @@ test("RPC masks all fields before truncation for OTP OFF and ON, exposing only a
 });
 
 
+test("RPC masks entity-encoded codes in subjects, senders and plain-text bodies", async () => {
+	const code = String(200000 + 34567);
+	for (const radix of [10, 16]) {
+		const encoded = [...code].map((digit) => `&#${radix === 16 ? "x" : ""}${digit.charCodeAt(0).toString(radix)};`).join("");
+		const email: any = { id: emailId, folder_id: "inbox", date: receivedAt, subject: `Verification ${encoded}`, sender: `${encoded}@example.net`, body: `Code ${encoded}`, features_json: JSON.stringify({ verificationCodeCandidateId: "candidate_1", verificationCodeCandidateValue: code }) };
+		for (const include of [false, true]) {
+			const env: any = { BUCKET: bucket({ notificationsEnabled: true, includeVerificationCodes: include }), MAILBOX: { idFromName: (id: string) => id, get: () => ({ getNotificationSource: async () => email }) } };
+			const context = await readNotificationContext(env, mailboxId, emailId);
+			assert.ok(context);
+			assert.equal(context.verificationCode, include ? code : undefined);
+			for (const value of [context.subject, context.sender, context.plainText]) {
+				assert.ok(value.includes("[verification code]"));
+				assert.ok(!value.includes(encoded));
+				assert.ok(!value.includes(code));
+			}
+		}
+	}
+});
+
 test("additive migration preserves old mail without backfilling receipt eligibility", () => {
 	const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 	const database = new DatabaseSync(":memory:");
@@ -325,4 +344,13 @@ test("Settings renders notification consent for narrow/wide layout, disables OTP
 	assert.equal(writes[0].settings.includeVerificationCodes, true);
 	assert.equal(writes[0].settings.showSendingActions, false);
 	assert.equal(writes[0].settings.agentSystemPrompt, "Keep");
+	find(tree, (e) => e.props?.children === "Reset to default").props.onClick();
+	tree = render();
+	await save();
+	const serialized = JSON.parse(JSON.stringify(writes.at(-1).settings));
+	const b = bucket(saved.settings);
+	await saveMailboxSettings(b as any, mailboxId, serialized);
+	assert.equal(b.value().agentSystemPrompt, "");
+	assert.equal(b.value().notificationsEnabled, true);
+	assert.equal(b.value().showSendingActions, false);
 });
