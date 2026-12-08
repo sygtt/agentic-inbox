@@ -6,9 +6,12 @@
 
 import type { InboundNotificationEvent } from "../shared/notifications";
 
+import type { IntegrationManager } from "../shared/integrations";
+
 export interface Env extends Cloudflare.Env {
 	POLICY_AUD: string;
 	TEAM_DOMAIN: string;
 	TYPESAFE_API_KEY?: string;
+	NOTIFICATION_ADMIN?: IntegrationManager;
 	NOTIFICATION_QUEUE?: Queue<InboundNotificationEvent>;
 }

@@ -666,8 +666,8 @@ git diff --check
 `deploy --dry-run` bundles locally; do not omit `--dry-run` without separate
 production approval. Use Node 24 or another version with `node:sqlite` and the
 existing test APIs. No Token/Chat ID environment variables or local secret files
-are required. The production credential provider intentionally returns no
-integration until Phase 3. Resource creation, Secret changes and live Telegram
+are required. The credential provider returns no integration until the Phase 3 pairing flow
+is explicitly completed. Resource creation, Secret changes and live Telegram
 sends are separate approvals, not part of these commands.
 
 Configuration review before any approved release:
@@ -711,3 +711,83 @@ concurrency, retries, lease recovery and expired-code behavior. Real desktop/mob
 Telegram copy actions, Cloudflare Access sign-in redirects, deployed cross-Worker
 bindings, actual Queue/DLQ transitions and live sends still require separately
 approved verification. Mock/local checks do not establish those behaviors.
+
+## Telegram pairing setup and verification (Phase 3)
+
+Implementation/testing does not authorize the following production operations.
+After separate approval, create a dedicated bot with BotFather, configure a fresh
+32-byte random base64 NOTIFICATION_MASTER_KEY **Secret on the notification Worker
+only**, and nonsecret NOTIFICATION_KEY_VERSION (for example `v1`). Never put the
+key or Bot Token into committed vars, commands/history, screenshots or log output.
+Use the provider's secure input workflow. No permanent Bot Token/Chat ID env vars
+are supported. Missing key fails closed before validation reaches Telegram.
+
+The existing app Worker needs this optional Service Binding when enabling UI:
+
+```json
+{
+  "services": [{
+    "binding": "NOTIFICATION_ADMIN",
+    "service": "agentic-inbox-notifications",
+    "entrypoint": "NotificationAdmin"
+  }]
+}
+```
+
+Grant it only to the Access-protected app Worker. Keep delivery workers.dev and
+preview URLs disabled. Resource creation, binding deployment and Secret changes
+are separate operations. The reverse INBOX_NOTIFICATIONS binding remains as in
+Phase 2. Review the shared Access policy before any real pairing.
+
+Open Home → 連携設定. Enter a Bot Token once in the password field; validation
+never returns it. Open the one-time Telegram link, send Start, then click the
+manual confirmation button (at least three seconds between polls). Only a fresh
+exact nonce in a private chat is accepted. Click the synthetic test notification,
+verify it arrives in the intended private chat, then explicitly confirm activation.
+The candidate expires after five minutes; cancel/restart if the browser session
+or link is lost. Do not share the deep link. A dedicated bot is mandatory:
+initial offset=-1 and subsequent acknowledgements consume updates, and any other
+poller can conflict. Existing webhook is reported, never removed automatically.
+
+Reconfiguration keeps the old active integration until commit. Disconnect requires
+confirmation. Existing in-flight API calls cannot be recalled. Test sends are
+explicit user actions, never automatic on page load or receipt of a pairing update.
+Failed tests/validation discard candidates and preserve the old configuration.
+The UI shows a generic operation error; reload to see whether a concurrent request
+already changed state. Shared mutation limits reset after 15 minutes. Status can
+show unreadable-key state while still allowing explicit disconnect.
+
+Safe tests require no saved credentials, Secret files or external service calls:
+
+```bash
+node --experimental-strip-types --test tests/integrations.test.ts tests/notification-delivery.test.ts
+npm test
+npm run typecheck
+npm run build
+npm run license:check
+npx tsc -p tsconfig.notifications.jsonc
+npx wrangler deploy --dry-run --config wrangler.notifications.jsonc --outdir dist/notifications
+```
+
+Synthetic runtime credentials and an ephemeral AES key are generated inside tests;
+Telegram is mocked. SQLite tests cover authentication of ciphertext, nonce/session/
+TTL/replay/group rejection, offset and concurrency, explicit test/commit, active
+preservation, atomic storage failures, disconnect and key loss. Real workerd RPC
+checks additive table creation without disturbing delivery claims. UI component
+checks cover empty/loading/error/waiting/expired/paired/tested/connected/reconfigure/
+disconnect confirmation. These do not establish real Telegram device behavior,
+production Access login, Secret provisioning or deployed cross-Worker communication.
+
+Rotation/recovery: after authorization pause delivery, replace the master key and
+key version, disconnect the now-unreadable integration, and re-pair. A lost key
+cannot be recovered from the DB. Restore only an approved encrypted backup plus
+its matching external key, considering old events and generation cutoffs. Do not
+restore an obsolete active destination accidentally. Rollback to Phase 2 leaves
+additional tables unused and restores the null credential provider; preserve the
+delivery ledger/tombstones. No destructive reverse migration is needed.
+
+Sources reviewed 2026-12-09: [Telegram deep linking](https://core.telegram.org/bots/features#deep-linking),
+[getUpdates](https://core.telegram.org/bots/api/methods/getupdates.md),
+[Bot API](https://core.telegram.org/bots/api.md), and
+[named private RPC](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/).
+Telegram retains updates at most 24 hours; pairing's five-minute TTL is shorter.

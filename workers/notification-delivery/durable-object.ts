@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import { DurableObject } from "cloudflare:workers";
+import { IntegrationState } from "../integrations/state.ts";
+import type { KeyEnv } from "../integrations/crypto.ts";
 import { DeliveryLedger } from "./ledger.ts";
 import type { DeliveryStatus, FailureReason, VerifiedTelegramIntegration } from "./contracts.ts";
 
-export class NotificationDO extends DurableObject<Record<string, unknown>> {
+export class NotificationDO extends DurableObject<KeyEnv> {
 	private ledger: DeliveryLedger;
-	constructor(ctx: DurableObjectState, env: Record<string, unknown>) {
+	private integrations: IntegrationState;
+	constructor(ctx: DurableObjectState, env: KeyEnv) {
 		super(ctx, env);
 		this.ledger = new DeliveryLedger(ctx.storage.sql);
+		this.integrations = new IntegrationState(ctx.storage.sql, env, fn => ctx.storage.transactionSync(fn));
 	}
 	async claim(eventId: string, now: number) {
 		return this.ctx.storage.transactionSync(() => this.ledger.claim(eventId, now));
@@ -18,9 +22,9 @@ export class NotificationDO extends DurableObject<Record<string, unknown>> {
 	async finish(eventId: string, owner: string, status: DeliveryStatus, reason: FailureReason | null, now: number, retryAt?: number) {
 		return this.ledger.finish(eventId, owner, status, reason, now, retryAt);
 	}
-	async cleanup(now: number) { this.ledger.cleanup(now); }
+	async cleanup(now: number) { this.ledger.cleanup(now); this.integrations.cleanup(); }
+	async manageIntegration(session:string, command:unknown) { return this.integrations.manage(session,command); }
 	async getIntegration(): Promise<VerifiedTelegramIntegration | null> {
-		// Phase 3 supplies encrypted, verified credentials. No environment-token fallback.
-		return null;
+		return this.integrations.getIntegration();
 	}
 }

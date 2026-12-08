@@ -740,13 +740,10 @@ update the new owner's row. The last check renews a 60-second lease before a
 10-second abortable Telegram request. A duplicate Queue event cannot overwrite
 a terminal row. Pending rate-limit/backoff deadlines also block early claims.
 
-`CredentialProvider.getIntegration()` is the narrow seam for Phase 3's encrypted
-integration storage. The current `NotificationDO` always returns `null`: delivery
-is deliberately disabled until that phase supplies a verified bot/private-chat
-pair. There is no environment-token fallback, UI, pairing, credential persistence
-or active Telegram integration in this phase. Synthetic tests supply that seam
-without contacting Telegram. A future provider must change the generation on
-every credential/destination activation and keep `activatedAt` trustworthy.
+`CredentialProvider.getIntegration()` reads the encrypted, verified active pair in
+NotificationDO. Phase 2 originally returned null; Phase 3 below now supplies it.
+No environment-token fallback exists. A generation/cutoff changes at each explicit
+activation and disconnect invalidates pending candidates and the active pair.
 
 Before sending, the consumer reads current inbox settings/existence and the
 integration twice. Missing integration, notification OFF, deleted mail, Trash,
@@ -791,3 +788,65 @@ shorten retention below the approved replay/Queue/DLQ window. A Telegram success
 followed by a crash before marking `delivered` can result in a duplicate on lease
 recovery: exactly-once is not guaranteed. Phase 1 enqueue loss is unchanged;
 transactional outbox/recovery observability remains Phase 5.
+
+## Application-wide Telegram integrations (Phase 3, Issue #83)
+
+`/integrations` is linked from Home and uses the Access-protected app API
+`/api/v1/integrations/telegram`. All Access-approved administrators share one
+active bot/private chat, just as they share existing mailboxes. This adds no
+user-to-mailbox authorization. The API uses no-store/no-referrer responses,
+strict bounded JSON commands (2 KiB), explicit same-origin Origin for every POST,
+rejects cross-site fetches, and a random HttpOnly Secure SameSite=Strict session
+cookie (HTTP allowed only in existing local development). Cookie possession binds
+a five-minute candidate to its browser session; it is not an Access replacement.
+The cookie stores no credential. Production still fails closed in workers/app.ts.
+
+The app's optional NOTIFICATION_ADMIN Service Binding targets the **named**
+NotificationAdmin entrypoint of the notification Worker. It exposes only manage,
+not credential reads. The default delivery fetch stays 404. Only the delivery
+Worker's own DO capability reads decrypted active credentials. Missing management
+binding produces an explicit unavailable response, preserving existing app mail.
+
+NotificationDO adds integration_settings and integration_rate tables without
+changing notification_deliveries or MailboxDO. The singleton settings row stores
+version, active generation/activation time, bot username and an encrypted credential
+blob; a separate candidate in that row stores session hash, five-minute deadline,
+nonce hash, polling offset and encrypted candidate token/private chat. Tokens and
+chat IDs never appear plaintext in persistent state or browser responses. Each
+AES-256-GCM write uses a random 96-bit IV and authenticated key-version/purpose
+(candidate ID or active generation). The 256-bit master key exists only as a
+notification-Worker Secret; NOTIFICATION_KEY_VERSION is nonsecret metadata.
+Missing/invalid/wrong/version-mismatched keys fail closed. Status reports a generic
+credential error; disconnect can remove an unreadable active pair.
+
+Begin reserves one candidate atomically against the supplied configuration version,
+checks getMe, refuses any existing webhook (never deletes it), and samples the
+latest update with offset=-1. This intentionally forgets older updates: use a
+**dedicated bot**, never a bot shared with another application/poller. No commands
+other than exact `/start <43-character nonce>` are adopted. The nonce has 256 bits
+of entropy and fits Telegram's 64-character start parameter limit. Manual bounded
+polling verifies the same bot, a fresh update, private positive chat ID matching the
+non-bot sender, exact nonce and session. Groups, stale/malformed/replayed updates,
+other sessions and competing operations cannot bind a destination. Poll offset is
+persisted; no continuous polling or public webhook exists. The singleton and a
+persisted 30-second operation lease serialize polling/testing, with >=3 seconds
+between polls. Each API request aborts after eight seconds and caps responses at
+64 KiB. Fixed errors exclude URLs, credentials and provider descriptions.
+
+A paired candidate must receive an explicitly clicked synthetic test message and
+then an explicit commit. Failure, cancellation or expiry discards only the candidate;
+active integration remains unchanged. Candidate cleanup runs on management reads
+and scheduled cleanup. Commit atomically checks candidate/session/version and
+switches generation with a fresh activation timestamp. Stale requests cannot
+restore removed or superseded settings. Disconnect increments the version and
+removes active/candidate credential references. Existing consumer generation/age
+checks suppress old events on a new destination. A send already started cannot be
+recalled. Rate counters are persisted globally: 120 mutations and five begins per
+15 minutes; poll spacing is additional. Status reads do not count as mutations.
+
+Logical credential removal does not securely erase SQLite pages/backups; AES-GCM
+protects database-only disclosure while the key remains separate. A compromised
+running Worker can decrypt credentials. Lost keys require disconnect and fresh
+pairing; version/key rotation intentionally requires re-pairing rather than silent
+multi-key fallback. Keep old keys only in approved external recovery storage,
+never in the database, app Worker, UI or logs. No new dependency is introduced.

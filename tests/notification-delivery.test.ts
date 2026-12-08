@@ -208,6 +208,8 @@ test("actual SQLite NotificationDO atomically arbitrates concurrent RPC claims a
 		const ns = await mf.getDurableObjectNamespace("STATE"), id = ns.idFromName("telegram");
 		const stub: any = ns.get(id);
 		assert.equal(await stub.getIntegration(), null);
+		assert.equal((await stub.manageIntegration("a".repeat(43), {action:"status"})).status.version, 0);
+		assert.equal((await stub.manageIntegration("a".repeat(43), {action:"begin",token:String(10000+123)+":"+"synthetic".repeat(4),version:0})).error, "key_unavailable");
 		const claims = await Promise.all(Array.from({ length: 12 }, () => stub.claim(event.eventId, start)));
 		assert.equal(claims.filter(c => c.state === "claimed").length, 1);
 		const owner = claims.find(c => c.state === "claimed").claim.owner;
