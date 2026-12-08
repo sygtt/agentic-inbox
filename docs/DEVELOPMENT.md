@@ -593,3 +593,55 @@ PWA/iOS splash screens remain static: the manifest is fetched independently of
 SSR, OS/browser installation caches differ, and there is no app-wide reliable
 live splash recoloring. This patch does not promise platform launch-screen or
 OS chrome updates; verify installed PWAs separately when a release is approved.
+
+## Notification foundation verification
+
+`tests/notifications.test.ts` uses the existing Node runner, local Miniflare/workerd,
+SQLite and in-memory R2 with synthetic messages and mocked provider/Queue edges.
+It does not call an AI provider, send mail/Telegram, or use production resources.
+It checks actual mailbox methods and Agent handling, failure-trigger convergence,
+consent, Queue failure separation, private named RPC, masking, additive migration,
+and Settings loading/error/save behavior. Run the focused test and normal gates:
+
+```bash
+node --experimental-strip-types --test tests/notifications.test.ts
+npm test
+npm run typecheck
+npm run build
+npm run license:check
+git diff --check
+```
+
+For local UI checks, start `npm run dev` with remote bindings disabled (the default
+Vite config), create a synthetic mailbox and open its Settings on narrow/wide
+viewports. Both notification controls start OFF; the code switch is disabled
+until notifications are enabled. Save, reload, and test the failure toast without
+using real messages or enabling remote delivery. Automated component tests cover
+failed saves without mutating the saved cache.
+
+The producer is absent from committed runtime configuration. A future approved
+deployment can add the independent binding below to the **mail** Worker's config;
+this example does not create a queue or consumer:
+
+```jsonc
+"queues": {
+  "producers": [{ "binding": "NOTIFICATION_QUEUE", "queue": "inbound-notifications" }]
+}
+```
+
+The separately deployed consumer would bind only to the private named entrypoint:
+
+```jsonc
+"services": [{
+  "binding": "INBOX_NOTIFICATIONS",
+  "service": "agentic-inbox",
+  "entrypoint": "NotificationService"
+}]
+```
+
+Do not bind to the public/default fetch entrypoint for notification data. Do not
+add a public route for the RPC. Consumer code must recheck live settings/existence
+and never send the optional display-only code to an AI model. Production consent
+must remain OFF until that consumer is reviewed and configured. Queue resources,
+DLQ policy, secrets and deployment need separate approval; none are performed by
+these tests. See ARCHITECTURE for registration-loss and duplicate-delivery limits.

@@ -1152,3 +1152,34 @@ Rollback: revert the implementation commit; old clients ignore the extra JSON ke
 Upstream conflict risk is limited to these UI surfaces and settings caching.
 Prefer an equivalent upstream setting if introduced; upstream parity was not
 re-audited for this focused issue.
+
+## Inbound notification events (Issue #81)
+
+**Status:** Producer/RPC foundation; production enablement deferred.
+
+New incoming triage outcomes can register identifier-only events on the optional
+`NOTIFICATION_QUEUE` binding. Mailbox consent and verification-code display both
+default OFF. Settings retain unrelated keys and only successful saves update UI
+cache. Manual changes, reanalysis and legacy mail do not generate events.
+A private named `NotificationService` RPC supplies bounded, code-masked current
+content with a separately consented, validated display code. Existing Access and
+manual-disposition protection remain intact. Telegram delivery and summaries
+belong to a separate consumer phase and are not added here.
+
+Main areas: `workers/notifications/`, shared event types, inbound handler/Agent,
+MailboxDO/migrations, Settings UI and mailbox types. Migration 18 is additive and
+does not backfill existing mail; receipt state cascades with email deletion.
+No outbox or delivery ledger is added: first terminal outcome wins, and Queue
+registration is best effort with an at-most-one attempt per receipt. Crashes or
+send failures can lose events. Consumers must handle Queue duplicates and recheck
+current settings/existence. See ARCHITECTURE for the exact failure and RPC contract.
+
+Upstream conflict risk: medium around receive, triage persistence, mailbox
+settings and entrypoint exports; new behavior is otherwise isolated. No new npm
+dependency, secret, resource creation or deployment is required to keep existing
+mail behavior. Configure the producer and consumer only through a separately
+approved deployment. Rollback: revert the implementation; leave the additive
+receipt table in place, with no deletion or reverse migration. Legacy versions
+ignore the extra JSON settings and table. Do not enable notifications until the
+consumer integration is reviewed. Prefer an upstream equivalent if it preserves
+consent, masking and terminal-outcome semantics.

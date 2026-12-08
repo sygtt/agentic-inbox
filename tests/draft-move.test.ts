@@ -14,7 +14,7 @@ test("migration marks only current Drafts and move guards preserve them", () => 
 		return [];
 	} };
 	const storage = { transactionSync<T>(callback: () => T) { return callback(); } };
-	applyMigrations(sql as any, mailboxMigrations.slice(0, -1), storage);
+	applyMigrations(sql as any, mailboxMigrations.slice(0, mailboxMigrations.findIndex((migration) => migration.name === "17_add_draft_identity")), storage);
 	const insert = db.prepare("INSERT INTO emails (id, folder_id, subject) VALUES (?, ?, ?)");
 	insert.run("draft", Folders.DRAFT, "draft");
 	insert.run("inbox", Folders.INBOX, "ordinary");

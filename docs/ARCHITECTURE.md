@@ -642,3 +642,74 @@ MailboxDO, migrations, MCP, and `app/components/MCPPanel.tsx`.
 Upstream conflict risk: medium around MailboxDO/MCP; threshold storage is isolated.
 Prefer an upstream equivalent if it preserves comparison and manual-tag protection.
 Deployment is separate; the additive migration runs on mailbox initialization.
+
+## Inbound notification producer (Phase 1, Issue #81)
+
+Mailbox R2 settings accept optional strict booleans `notificationsEnabled` and
+`includeVerificationCodes`, both defaulting OFF. Updates merge with the current
+JSON, preserving unrelated settings. A failed R2 write does not replace the saved
+object or update the browser query cache. The OTP control is disabled while
+notifications are OFF; its saved preference can be retained for later use.
+
+Only `receiveEmail()` registers a receipt capability for a newly stored message.
+Additive migration `18_add_inbound_notification_receipts` stores its email ID,
+private receipt token, first terminal outcome and timestamp. It has no message
+content and cascades on email deletion. Old emails are not backfilled. The token
+is carried only on the internal receive trigger, never in Queue payloads or
+notification RPC results. Existing manual/reanalysis callers omit it and cannot
+emit events. The new token is unrelated to SMTP Message-ID: separate accepted
+SMTP deliveries retain separate internal email IDs, as before.
+
+The mailbox DO atomically settles the first terminal outcome alongside the triage
+write. Success uses the **persisted** prediction under the current policy, even
+when a manual disposition is preserved. `action-required` and `review` produce
+`email.received.triaged`; `auto-file` settles silently and retains existing archive
+rules. An Agent failure or rejected/non-2xx receive trigger settles
+`email.received.triage_failed` with `disposition: null`, but only for a matching
+pending receipt and an existing stored email. In success/failure races, the first
+terminal write wins for notification purposes. Later analyses may update triage
+normally but do not create another notification; a late trigger failure after
+success cannot add a system failure marker.
+
+Optional `NOTIFICATION_QUEUE` is a separate producer binding. Its version-1
+payload is defined in `shared/notifications.ts`: `schemaVersion`, `eventId`, `type`,
+`mailboxId`, `emailId`, `disposition`, `occurredAt`. The event ID is the unambiguous
+JSON tuple `["inbound-v1", mailboxId, emailId]`, independent of success/failure.
+No subject, sender, body, code or receipt token is queued, including in a DLQ.
+Settings OFF suppress enqueue; an absent binding preserves normal receiving.
+Registration failures log only mailbox/email identifiers and fixed error codes,
+never the exception text. Queue sending is outside the successful triage catch.
+
+This is best-effort registration, **not an outbox or exactly-once delivery**.
+The receipt is settled before enqueue, including when settings are OFF or the
+binding is missing. A crash, settings-read failure, or send failure can lose the
+notification and is not automatically retried by another triage invocation. Queue
+delivery itself can repeat; a future consumer must deduplicate using `eventId`.
+No delivery history, consumer, Telegram API or new provider request is implemented.
+
+`NotificationService` is a named `WorkerEntrypoint` exported from `workers/app.ts`
+for a private Service Binding. Its only application method, `getEmailContext`, is
+read-only and validates canonical mailbox and UUID email IDs before registry and
+mailbox-scoped storage lookup. Invalid/missing/deleted messages return `null`;
+Trash/moved messages return their **current** folder ID. It has no HTTP fetch
+handler or public API route and does not change Cloudflare Access. Grant this
+capability only to the notification service: it can read registered mailboxes,
+not a new per-user authorization domain.
+
+The RPC response contains current settings, IDs, receive time, current folder,
+subject (500 characters), sender (320), plain text (4000), and an optional
+`verificationCode` display field. Code values must match the current message's
+deterministic candidate ID/value mapping and the persisted selected candidate.
+No regex fallback is treated as a verified display code. Subject, sender and
+plain text are always code-masked **before** truncation, even when OTP display is
+ON. Numeric candidates beyond the bounded triage list are masked as well;
+conservative masking can hide unrelated long numbers. When either consent flag
+is OFF, the display code field is absent. Do not pass that field to AI input or
+logs. All other content remains untrusted email input, including prompt-like text.
+
+Consumer contract: re-read `getEmailContext` immediately before processing/sending,
+stop on missing mail or `notificationsEnabled: false`, apply current folder policy
+and current OTP consent, and use only masked fields for any future AI summary.
+The read is a snapshot, not an atomic consent lock spanning external delivery.
+Keep notifications OFF in production until the separately reviewed consumer and
+bindings are ready; Phase 1 does not configure or deploy those resources.

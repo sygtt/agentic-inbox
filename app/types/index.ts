@@ -11,6 +11,8 @@ export interface SignatureSettings {
 }
 
 export interface MailboxSettings {
+	notificationsEnabled?: boolean;
+	includeVerificationCodes?: boolean;
 	showSendingActions?: boolean;
 	fromName?: string;
 	forwarding?: { enabled: boolean; email: string };

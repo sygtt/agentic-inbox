@@ -303,4 +303,15 @@ export const mailboxMigrations: Migration[] = [
 			UPDATE emails SET is_draft = 1 WHERE folder_id = 'draft';
 		`),
 	},
+	{
+		name: "18_add_inbound_notification_receipts",
+		sql: txn(`
+			CREATE TABLE inbound_notification_receipts (
+				email_id TEXT PRIMARY KEY NOT NULL REFERENCES emails(id) ON DELETE CASCADE,
+				receipt_token TEXT NOT NULL,
+				outcome TEXT CHECK (outcome IN ('action-required', 'review', 'auto-file', 'failed')),
+				occurred_at TEXT
+			);
+		`),
+	},
 ];
