@@ -247,7 +247,7 @@ test("stable-ID route waits for a fresh folder read and renders loading/deleted 
 	const { createRequire } = await import("node:module"), { readFileSync } = await import("node:fs");
 	const require = createRequire(import.meta.url), ts = require("typescript"), React = require("react");
 	const { renderToStaticMarkup } = require("react-dom/server");
-	const navigation: any[] = [], effects: any[] = [];
+	const navigation: any[] = [], effects: any[] = [], selections: string[] = [];
 	let query: any = { isFetching: true }, config: any;
 	const mocks: Record<string, any> = {
 		"react": { ...React, useEffect: (effect: any) => effects.push(effect) },
@@ -255,6 +255,7 @@ test("stable-ID route waits for a fresh folder read and renders loading/deleted 
 		"@tanstack/react-query": { useQuery: (options: any) => { config = options; return query; } },
 		"~/services/api": { default: { getEmail: async () => ({ id: emailId, folder_id: "archive" }) } },
 		"../../shared/email-link": { resolvedEmailPath },
+		"~/hooks/useUIStore": { useUIStore: (selector: any) => selector({ selectEmail: (id: string) => selections.push(id) }) },
 	};
 	const code = ts.transpileModule(readFileSync(new URL("../app/routes/email-redirect.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 	const module = { exports: {} as any };
@@ -266,6 +267,7 @@ test("stable-ID route waits for a fresh folder read and renders loading/deleted 
 	render(); assert.equal(navigation.length, 0);
 	query = { data: await config.queryFn(), isFetching: false };
 	render(); assert.deepEqual(navigation[0], [resolvedEmailPath(mailboxId, query.data), { replace: true }]);
+	assert.deepEqual(selections, [emailId]);
 	query = { isError: true, isFetching: false };
 	assert.match(render(), /Could not open this email/);
 });
