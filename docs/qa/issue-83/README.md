@@ -31,3 +31,5 @@ git diff --check, tsc -p tsconfig.notifications.jsonc and the documented Worker
 bundle dry run. Real Telegram devices, BotFather/key provisioning, Access login
 and deployed cross-Worker Queue/RPC remain unverified. No resource or Secret
 operation, merge or deployment was performed.
+
+Revocation regression: exhausting the general mutation limit still permits a version-checked disconnect without Telegram calls; stale versions remain rejected.

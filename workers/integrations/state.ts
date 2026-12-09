@@ -70,7 +70,8 @@ export class IntegrationState {
     try {await this.getIntegration();}catch{status.credentialError="credential_unavailable";}
     return {ok:true,status};
    }
-   this.limited(cmd.action==="begin");
+   // Revocation must remain available even when other mutations are rate-limited.
+   if(cmd.action!=="disconnect")this.limited(cmd.action==="begin");
    if(cmd.action==="begin") {
     const c:Candidate={id:crypto.randomUUID(),owner,baseVersion:cmd.version,createdAt:this.clock(),expiresAt:this.clock()+TTL,state:"validating",offset:0,lastPoll:0};
     this.transaction(()=>{const s=this.read();if(s.version!==cmd.version || s.candidate)throw new IntegrationError("configuration_conflict");s.candidate=c;this.write(s);});

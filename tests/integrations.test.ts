@@ -80,6 +80,16 @@ test("begin rate cap persists and invalid input never calls Telegram",async()=>{
  }finally{h.db.close();}
 });
 
+test("disconnect remains available after the general rate cap and rejects stale versions",async()=>{
+ const h=setup();try{await h.activate();
+ while((h.db.prepare("SELECT count FROM integration_rate WHERE id=1").get() as any).count<120)await h.cmd({action:"cancel",candidateId:crypto.randomUUID()});
+ assert.deepEqual(await h.cmd({action:"cancel",candidateId:crypto.randomUUID()}),{ok:false,error:"rate_limited"});
+ assert.deepEqual(await h.cmd({action:"disconnect",version:0}),{ok:false,error:"configuration_conflict"});assert.notEqual(await h.state.getIntegration(),null);
+ const requests=h.requests.length;
+ assert.equal((await h.cmd({action:"disconnect",version:1})).ok,true);assert.equal(await h.state.getIntegration(),null);assert.equal(JSON.parse(h.dump()).candidate,null);assert.equal(h.requests.length,requests);
+ }finally{h.db.close();}
+});
+
 test("API enforces origin/session/JSON/body bounds and no-store, forwarding only validated commands",async()=>{
  const app=new Hono<any>();registerIntegrationRoutes(app);const calls:any[]=[];const env:any={NOTIFICATION_ADMIN:{manage:async(...v:any[])=>{calls.push(v);return{ok:true,status:{connected:false,version:0}};}}};
  const url="https://inbox.example.com/api/v1/integrations/telegram";
