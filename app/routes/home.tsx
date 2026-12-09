@@ -156,7 +156,8 @@ export default function HomeRoute() {
 				<div className="mb-8">
 					<div className="flex flex-wrap items-center justify-between gap-3">
 						<h1 className="text-2xl font-bold text-kumo-default">Mailboxes</h1>
- <RouterLink to="/appearance" className="text-kumo-link underline">外観設定</RouterLink>
+ <RouterLink to="/integrations" className="text-kumo-link underline">連携設定</RouterLink>
+						<RouterLink to="/appearance" className="text-kumo-link underline">外観設定</RouterLink>
 						{!isConfigured && (
 							<Button
 								variant="primary"

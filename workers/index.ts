@@ -4,6 +4,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { registerIntegrationRoutes } from "./integrations/api";
 import { enqueueInboundNotification } from "./notifications/producer";
 import { MailboxSettingsSchema, saveMailboxSettings } from "./notifications/settings";
 import { registerAppearanceRoutes } from "./lib/appearance-api";
@@ -82,6 +83,7 @@ function boolQuery(c: AppContext, key: string): boolean | undefined {
 
 const app = new Hono<MailboxContext>();
 registerAppearanceRoutes(app);
+registerIntegrationRoutes(app);
 app.use("/api/*", cors({
 	origin: (origin) => {
 		// Same-origin requests have no Origin header — allow them.

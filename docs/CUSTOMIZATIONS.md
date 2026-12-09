@@ -1200,11 +1200,34 @@ small email-ID redirect route, plus synthetic/local tests. The independent DO
 migration creates only a delivery ledger. Existing MailboxDO data/migrations,
 triage and Access are unchanged. No new dependencies or production credentials.
 
-The credential provider is intentionally disconnected (`getIntegration` returns
-`null`) pending Phase 3's encrypted pairing. There is no permanent token/chat
+The Phase 2 credential provider initially returned `null`; Phase 3 now supplies
+the encrypted verified pair. There is no permanent token/chat
 configuration fallback. See ARCHITECTURE/DEVELOPMENT for 7-day replay/30-day
 retention, generation semantics, bounded errors/DLQ, rollback and unresolved
 exactly-once/enqueue-loss limits. Do not enable production until Phase 3 and
 separately authorized resource/secret/deployment work have been reviewed.
 Upstream conflict risk is low: only the route list touches an upstream module;
 all delivery infrastructure is separate and can be reverted independently.
+
+## Encrypted Telegram pairing (Issue #83)
+
+Application-wide /integrations adds password-only token submission, bounded manual
+private-chat pairing, explicit synthetic test and atomic activation/disconnect.
+The existing active pair survives failed/expired/cancelled candidates. Session-bound
+single-use nonce, strict same-origin API and persisted throttling/leases protect
+the new management boundary without changing shared Access or mailbox permissions.
+
+Main areas: shared/integrations, workers/integrations, NotificationDO, app route
+and Home link. Only the independent notification SQLite schema gains additive
+integration_settings/integration_rate; mailbox and delivery-ledger schemas remain
+unchanged. Token/private chat are AES-GCM encrypted with a separate notification
+Worker master-key Secret. A named private NotificationAdmin Service Binding is an
+optional operator-configured prerequisite; no new public delivery endpoint or
+permanent token env configuration. Credential provider now supplies the active
+verified pair. No AI feature/dependency change.
+
+See ARCHITECTURE/DEVELOPMENT for dedicated-bot offset semantics, key rotation/loss,
+logical deletion/backups, pairing state/limits, in-flight limitation and rollback.
+Upstream conflict risk is limited to Home/route/API registration; implementation
+is isolated. Human licensing review, real clients and deployed integration remain
+separate checks. No production resource/Secret/deploy/send was performed.

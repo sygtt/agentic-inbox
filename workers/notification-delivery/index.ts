@@ -2,6 +2,7 @@
 import { consumeBatch } from "./consumer.ts";
 import type { InboxReader } from "./contracts.ts";
 import type { NotificationDO } from "./durable-object.ts";
+export { NotificationAdmin } from "../integrations/rpc.ts";
 export { NotificationDO } from "./durable-object.ts";
 
 export interface NotificationEnv {
