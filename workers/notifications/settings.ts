@@ -5,6 +5,7 @@ import { z } from "zod";
 export const MailboxSettingsSchema = z.object({
 	notificationsEnabled: z.boolean().optional(),
 	includeVerificationCodes: z.boolean().optional(),
+	summariesEnabled: z.boolean().optional(),
 }).passthrough();
 
 export async function saveMailboxSettings(bucket: Pick<R2Bucket, "get" | "put">, mailboxId: string, input: unknown) {
