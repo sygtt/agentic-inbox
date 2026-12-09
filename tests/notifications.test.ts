@@ -42,7 +42,7 @@ function bucket(initial: any = {}) {
 }
 
 test("notification consent is strict, defaults OFF, preserves legacy settings and failed saves", async () => {
-	assert.deepEqual(notificationSettings({}), { notificationsEnabled: false, includeVerificationCodes: false });
+	assert.deepEqual(notificationSettings({}), { notificationsEnabled: false, includeVerificationCodes: false, summariesEnabled: false });
 	for (const invalid of ["true", 1, null, [], {}]) {
 		assert.equal(MailboxSettingsSchema.safeParse({ notificationsEnabled: invalid }).success, false);
 		assert.equal(MailboxSettingsSchema.safeParse({ includeVerificationCodes: invalid }).success, false);
@@ -342,10 +342,13 @@ test("Settings renders notification consent for narrow/wide layout, disables OTP
 	assert.equal(checkbox("Enable notifications").props.checked, false);
 	assert.equal(checkbox("Include verification codes").props.checked, false);
 	assert.equal(checkbox("Include verification codes").props.disabled, true);
+	assert.equal(checkbox("Include Japanese AI summary").props.checked, false);
+	assert.equal(checkbox("Include Japanese AI summary").props.disabled, true);
 	checkbox("Enable notifications").props.onCheckedChange(true);
 	tree = render();
 	assert.equal(checkbox("Include verification codes").props.disabled, false);
 	checkbox("Include verification codes").props.onCheckedChange(true);
+	checkbox("Include Japanese AI summary").props.onCheckedChange(true);
 	tree = render();
 	const save = () => find(tree, (e) => e.props?.children === "Save Changes").props.onClick();
 	failing = true;
@@ -359,6 +362,7 @@ test("Settings renders notification consent for narrow/wide layout, disables OTP
 	await save();
 	assert.equal(writes[0].settings.notificationsEnabled, true);
 	assert.equal(writes[0].settings.includeVerificationCodes, true);
+	assert.equal(writes[0].settings.summariesEnabled, true);
 	assert.equal(writes[0].settings.showSendingActions, false);
 	assert.equal(writes[0].settings.agentSystemPrompt, "Keep");
 	find(tree, (e) => e.props?.children === "Reset to default").props.onClick();

@@ -3,6 +3,7 @@
 export interface NotificationSettings {
 	notificationsEnabled: boolean;
 	includeVerificationCodes: boolean;
+	summariesEnabled?: boolean;
 }
 
 export interface InboundNotificationOutcome {
@@ -37,5 +38,6 @@ export function notificationSettings(settings: unknown): NotificationSettings {
 	return {
 		notificationsEnabled: value?.notificationsEnabled === true,
 		includeVerificationCodes: value?.includeVerificationCodes === true,
+		summariesEnabled: value?.summariesEnabled === true,
 	};
 }

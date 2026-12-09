@@ -791,3 +791,15 @@ Sources reviewed 2026-12-09: [Telegram deep linking](https://core.telegram.org/b
 [Bot API](https://core.telegram.org/bots/api.md), and
 [named private RPC](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/).
 Telegram retains updates at most 24 hours; pairing's five-minute TTL is shorter.
+
+## Offline summary setup and evaluation (Phase 4)
+
+The isolated notification summary pipeline leaves Jev classification, disposition, OTP extraction, routing and mailbox data unchanged. Optional strict boolean `summariesEnabled` defaults OFF, is disabled in Settings while notifications are OFF, and preserves unrelated settings and failed-save behavior. Legacy settings and older code ignore the additive JSON key; there is no database migration.
+
+The notification Worker accepts an optional Workers AI `AI` binding and `NOTIFICATION_SUMMARY_MODEL` set to one of the two documented candidates. Neither binding nor model is enabled in committed configuration; there is no default model. Both current mailbox consents and explicit operator model selection are required before any inference. The model is not selected or evaluated in this implementation. No resource, Secret, production configuration or deployment is performed.
+
+`summary.ts` sends only bounded, code/URL-masked subject, sender and plain text as untrusted data; no identifiers, display OTP, tools or destination capability. Output must be Japanese plain text, one sentence <=100 Unicode characters, without control/format characters, links or numeric code candidates. Errors, timeout or invalid output produce the existing notification without a summary and do not trigger delivery retries. A 1500ms wait bounds latency but cannot promise cancellation of remote computation. No summary/prompt/response is logged or persisted.
+
+Summary generation precedes the existing final reread of settings, folder, content and integration generation plus claim-owner renewal. Changed content or summary consent discards the summary; disabled notifications or changed generation skip delivery. Deterministic warning, trusted link, current destination and fresh validated OTP are outside AI control. Existing five-minute OTP rules still apply after waiting.
+
+See [Issue84 QA](qa/issue-84/README.md) for synthetic fixtures, offline evaluation CLI, official rate sources, future authorized measurement procedure and unmeasured quality/latency/usage. Masking is not complete secret detection and prompts cannot guarantee factual accuracy. Upstream conflict risk is limited to mailbox settings/types; summary/delivery modules are isolated, with no new dependencies. Rollback through a reviewed revert removes the optional pipeline; leave the extra JSON preference unused. Removing model configuration disables inference without changing delivery. Production operations still require approval.
