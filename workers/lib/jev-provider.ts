@@ -8,7 +8,7 @@ export interface JevProvider {
 }
 
 export const TYPESAFE_JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
-export const TYPESAFE_JEV_MODEL = "jev-1.13.0";
+export const TYPESAFE_JEV_MODEL = "jev-1.16.0";
 
 export interface TypeSafeJevProviderOptions {
 	apiKey: string | undefined;

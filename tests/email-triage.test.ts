@@ -30,7 +30,6 @@ import {
 import {
 	createTypeSafeJevProvider,
 	TYPESAFE_JEV_ENDPOINT,
-	TYPESAFE_JEV_MODEL,
 } from "../workers/lib/jev-provider.ts";
 
 function noul(value: number) {
@@ -120,8 +119,8 @@ test("parses Jev Choice, Noul, and Score answers and preserves model version", (
 	assert.equal(result.features.verificationCodeCandidateId, null);
 	assert.equal(result.features.verificationCodeCandidateValue, null);
 
-	const newer = parseJevResponse({ ...validResponse(), model: "jev-next" });
-	assert.equal(newer.model, "jev-next");
+	const newer = parseJevResponse({ ...validResponse(), model: "jev-1.16.0" });
+	assert.equal(newer.model, "jev-1.16.0");
 });
 
 test("runs the configured Jev provider with deterministic candidate choices", async () => {
@@ -216,7 +215,7 @@ test("calls the direct TypeSafe System One API without exposing provider details
 	assert.equal(request?.init?.method, "POST");
 	assert.equal((request?.init?.headers as Record<string, string>).Authorization, "Bearer test-key");
 	assert.deepEqual(JSON.parse(String(request?.init?.body)), {
-		model: TYPESAFE_JEV_MODEL,
+		model: "jev-1.16.0",
 		state: { message: "hello" },
 		questions: { urgent: { type: "noul" } },
 	});
