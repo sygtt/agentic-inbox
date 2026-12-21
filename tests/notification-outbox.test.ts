@@ -202,3 +202,23 @@ test("one explicit recovery is generation-bound; a second operator call cannot r
 		assert.equal(queued, 1);
 	} finally { f.db.close(); }
 });
+
+test("expired Queue retention can recover a pending retry only after its prior backoff", () => {
+	const f = fixture();
+	try {
+		const ledger = new DeliveryLedger(f.sql as any);
+		const claim = ledger.claim(event.eventId, epoch);
+		if (claim.state !== "claimed") throw new Error("fixture");
+		assert.ok(ledger.bindGeneration(event.eventId, claim.claim.owner, "active", epoch));
+		assert.equal(ledger.prepareRecovery(event.eventId, "active", epoch + 120_000), false);
+		const retryAt = epoch + 24 * 60 * 60 * 1000;
+		assert.ok(ledger.finish(event.eventId, claim.claim.owner, "pending", "telegram_rate_limited", epoch, retryAt));
+		assert.equal(ledger.prepareRecovery(event.eventId, "active", retryAt - 1), false);
+		assert.equal(ledger.prepareRecovery(event.eventId, "wrong", retryAt), false);
+		assert.equal(ledger.prepareRecovery(event.eventId, "active", retryAt), true);
+		const next = ledger.claim(event.eventId, retryAt);
+		if (next.state !== "claimed") throw new Error("fixture");
+		assert.equal(next.claim.generation, "active");
+		assert.equal(next.claim.attempts, 1);
+	} finally { f.db.close(); }
+});

@@ -743,7 +743,8 @@ no workers.dev or preview endpoint, attach this service binding:
   disallow replay. An `unavailable` result warrants checking the bindings and
   credentials. Do not bulk replay or use raw DLQ payloads.
 - Marked delivered/skipped events and ambiguous in-flight ledger claims remain
-  blocked. An eligible failed event is tied to the same active generation; if
+  blocked. An eligible failed event or pending retry whose backoff elapsed is
+  tied to the same active generation; if
   the original exhausted outbox entry never queued, a recovery can use its
   retained intent while it is at most seven days old and the email did not predate the
   current binding. Re-pairing does not permit historical delivery. OTPs are

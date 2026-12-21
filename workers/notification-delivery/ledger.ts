@@ -45,7 +45,10 @@ export class DeliveryLedger {
 		const row = [...this.sql.exec<Row>("SELECT * FROM notification_deliveries WHERE event_id = ?", eventId)][0];
 		const prior = [...this.sql.exec("SELECT generation FROM notification_delivery_recoveries WHERE event_id = ?", eventId)][0];
 		if (prior) return prior.generation === generation && row?.status === "pending" && row.attempts === 0;
-		if (row && (row.status !== "failed" || row.lease_until > now || (row.generation !== null && row.generation !== generation))) return false;
+		// Free-plan Queue retention may expire before all recorded attempts are spent.
+		// Recover a pending retry only after its backoff; never reset an ambiguous sending row.
+		if (row && ((row.status !== "failed" && row.status !== "pending") || row.lease_until > now
+			|| (row.generation !== null && row.generation !== generation))) return false;
 		this.sql.exec(`INSERT INTO notification_deliveries (event_id, status, generation, updated_at)
 			VALUES (?, 'pending', ?, ?)
 			ON CONFLICT(event_id) DO UPDATE SET status = 'pending', attempts = 0, owner = NULL,
