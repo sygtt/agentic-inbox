@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { validateSummary } from "./summary.ts";
+import { redactNotificationLinks, validateSummary } from "./summary.ts";
 import type { InboundNotificationEvent, NotificationEmailContext } from "../../shared/notifications.ts";
 export const OTP_TTL_MS = 5 * 60 * 1000;
 
@@ -11,7 +11,7 @@ export function emailLink(origin: string, mailboxId: string, emailId: string): s
 }
 function field(value: string, limit: number): string {
 	// No reset URLs, links or user-controlled line/formatting controls in forwarded fields.
-	return value.replaceAll("[verification code]", "[code]").replace(/(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}[/:?]\S*/gi, "[link]").replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ").slice(0, limit);
+	return redactNotificationLinks(value, false).replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ").slice(0, limit);
 }
 export function telegramMessage(event: InboundNotificationEvent, context: NotificationEmailContext, origin: string, now: number, summary?: string) {
 	const label = event.type === "email.received.triage_failed" ? "分類失敗（内容を確認してください）" : event.disposition === "action-required" ? "要対応" : "要確認";

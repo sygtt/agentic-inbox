@@ -8,14 +8,17 @@ export interface SummaryOptions { ai?: SummaryAI; model?: string }
 // compact marker is a hostname atom for redaction only, never for navigation.
 const HOST_LABEL = String.raw`(?:[a-z0-9-]|\[code\])+`;
 const HOST_END = String.raw`(?:[a-z0-9-]*\[code\](?:[a-z0-9-]|\[code\])*|[a-z]{2,})`;
-const URL_PATTERN = new RegExp(
- String.raw`(?:[a-z][a-z0-9+.-]*://|www\.)\S+|(?<![a-z0-9.-])(?:${HOST_LABEL}\.)+${HOST_END}(?:[/:?#]\S*)?`,
- "gi",
-);
+const URL_START = String.raw`(?:[a-z][a-z0-9+.-]*://|www\.)\S+|(?<![a-z0-9.-])(?:${HOST_LABEL}\.)+${HOST_END}`;
+const URL_SUFFIX = String.raw`[/:?#]\S*`;
+const URL_PATTERN = new RegExp(String.raw`${URL_START}(?:${URL_SUFFIX})?`, "gi");
+const URL_WITH_SUFFIX_PATTERN = new RegExp(String.raw`${URL_START}${URL_SUFFIX}`, "gi");
+export function redactNotificationLinks(value: string, includeBareDomains: boolean): string {
+ return value.replaceAll("[verification code]", "[code]").replace(includeBareDomains ? URL_PATTERN : URL_WITH_SUFFIX_PATTERN, "[link]");
+}
 function clean(value: string, limit: number, code?: string) {
- let text=value.normalize("NFKC").replaceAll("[verification code]","[code]");
+ let text=value.normalize("NFKC");
  if(code)text=text.replaceAll(code,"[code]");
- return text.replace(URL_PATTERN,"[link]").replace(/\d{4,}/g,"[code]").replace(/\b(?:password|token|secret|api[_ -]?key)\s*[:=]\s*\S+/gi,"[secret]").replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g," ").slice(0,limit);
+ return redactNotificationLinks(text,true).replace(/\d{4,}/g,"[code]").replace(/\b(?:password|token|secret|api[_ -]?key)\s*[:=]\s*\S+/gi,"[secret]").replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g," ").slice(0,limit);
 }
 export function summaryInput(context: NotificationEmailContext) {
  return {subject:clean(context.subject,500,context.verificationCode),sender:clean(context.sender,320,context.verificationCode),plainText:clean(context.plainText,4000,context.verificationCode)};

@@ -63,6 +63,15 @@ test("normal and failure notifications use masked fields, plain text, bounded pa
 	}
 });
 
+test("ordinary Telegram notifications redact context-masked links and retain sender address", () => {
+ const mail = { ...context(), subject: "架空の通知 example[verification code].net/reset/synthetic-tail" };
+ const {text} = telegramMessage(event, mail, origin, start);
+ assert.ok(text.includes("件名: 架空の通知 [link]"));
+ assert.ok(text.includes("差出人: sender@example.net"));
+ assert.ok(text.includes(emailLink(origin, mailboxId, emailId)));
+ assert.ok(!text.includes("synthetic-tail"));
+});
+
 test("OTP display/copy is consented, selected, fresh and never available on classification failure", () => {
 	const code = String(700000 + 65432);
 	const c: any = { ...context(), verificationCode: code };

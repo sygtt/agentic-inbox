@@ -29,7 +29,9 @@ masked input, tools absent, both candidate response shapes, length/line/format/
 URL/code rejection, provider errors/timeout fallback, consent/content/generation/
 owner changes while waiting and OTP expiration. The mock binding also checks
 that private URL paths and fragments are removed after the context RPC masks
-hostname digits, including when a URL has no scheme. Mocked success is not model evaluation.
+hostname digits, including when a URL has no scheme. Ordinary Telegram notifications
+use the same path redaction without removing a plain sender address. Mocked
+success is not model evaluation.
 Settings component checks retain the current loading/error/save-failure path and
 exercise the new default-OFF consent. Real browser layout was not re-tested here.
 
