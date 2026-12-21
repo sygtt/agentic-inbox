@@ -894,7 +894,7 @@ actions under operator control.
 ### Behavior
 
 - A new inbound message is evaluated through a small Jev provider boundary.
-- The active provider calls TypeSafe's direct System One API with the pinned `jev-1.13.0` model.
+- The active provider calls TypeSafe's direct System One API with the pinned `jev-1.16.0` LTS model. This is a model-only change: the API, response schema, policy thresholds and persisted analyses are unchanged.
 - A future provider such as OpenRouter can replace that adapter without changing feature extraction, response validation, policy, or persistence.
 - The bounded current-email and recent-thread state is validated into versioned structured features.
 - A deterministic policy stores the predicted disposition and applies an `agent`-provenance `disposition:*` tag.

@@ -791,3 +791,18 @@ Sources reviewed 2026-12-09: [Telegram deep linking](https://core.telegram.org/b
 [Bot API](https://core.telegram.org/bots/api.md), and
 [named private RPC](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/).
 Telegram retains updates at most 24 hours; pairing's five-minute TTL is shorter.
+
+### Jev model rollout check
+
+Run `node --experimental-strip-types scripts/compare-jev-models.ts` to preview
+the six synthetic Japanese email cases without contacting the provider. To
+compare live results, supply `TYPESAFE_API_KEY` from a test workspace and add
+`--live` (12 billable requests). No mailbox, Cloudflare service, or actual
+mail data is involved. The command prints the model versions and final
+dispositions under the default policy and exits nonzero on a provider or
+schema error, a model mismatch, or a must-see message filed by the new model.
+
+Review disposition differences, and check any custom mailbox policies
+separately against synthetic cases before releasing. This is a smoke test,
+not a benchmark. To roll back a release, redeploy the previous known-good
+Worker version; this changes new evaluations only, not any moves already made.
