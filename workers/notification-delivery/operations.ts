@@ -18,13 +18,13 @@ export class NotificationOps extends WorkerEntrypoint<NotificationEnv> {
 	async stats(mailboxId: string) {
 		try {
 			const store = this.store();
-			const [outbox, delivery] = await Promise.all([
-				this.inbox().getOutboxStats(mailboxId), store.getDeliveryStats(Date.now()),
+			const [outbox, delivery, summary] = await Promise.all([
+				this.inbox().getOutboxStats(mailboxId), store.getDeliveryStats(Date.now()), store.getSummaryStats(),
 			]);
 			let credentialState: "available" | "unpaired" | "unavailable";
 			try { credentialState = await store.getIntegration() ? "available" : "unpaired"; }
 			catch { credentialState = "unavailable"; }
-			return { outbox, delivery, credentialState };
+			return { outbox, delivery, summary, credentialState };
 		} catch {
 			return { status: "unavailable" } as const;
 		}

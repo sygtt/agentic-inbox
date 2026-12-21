@@ -2,6 +2,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { IntegrationState } from "../integrations/state.ts";
 import type { KeyEnv } from "../integrations/crypto.ts";
+import type { SummaryOutcome } from "./summary.ts";
 import { DeliveryLedger } from "./ledger.ts";
 import type { DeliveryStatus, FailureReason, VerifiedTelegramIntegration } from "./contracts.ts";
 
@@ -26,6 +27,10 @@ export class NotificationDO extends DurableObject<KeyEnv> {
 		return this.ctx.storage.transactionSync(() => this.ledger.prepareRecovery(eventId, generation, now));
 	}
 	async getDeliveryStats(now: number) { return this.ledger.stats(now); }
+	async recordSummaryOutcomes(outcomes: Partial<Record<SummaryOutcome, number>>) {
+		this.ctx.storage.transactionSync(() => this.ledger.recordSummaryOutcomes(outcomes, Date.now()));
+	}
+	async getSummaryStats() { return this.ledger.summaryStats(Date.now()); }
 	async cleanup(now: number) { this.ledger.cleanup(now); this.integrations.cleanup(); }
 	async manageIntegration(session:string, command:unknown) { return this.integrations.manage(session,command); }
 	async getIntegration(): Promise<VerifiedTelegramIntegration | null> {
