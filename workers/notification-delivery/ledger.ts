@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { SUMMARY_OUTCOMES, type SummaryOutcome } from "./summary.ts";
 import { LEASE_MS, MAX_ATTEMPTS, DELIVERY_RETENTION_MS } from "./contracts.ts";
 import type { DeliveryClaim, DeliveryStatus, FailureReason } from "./contracts.ts";
 
@@ -19,6 +20,23 @@ export class DeliveryLedger {
 			event_id TEXT PRIMARY KEY REFERENCES notification_deliveries(event_id) ON DELETE CASCADE,
 			generation TEXT NOT NULL
 		)`);
+		sql.exec(`CREATE TABLE IF NOT EXISTS notification_summary_counts (
+			day INTEGER NOT NULL, reason TEXT NOT NULL, count INTEGER NOT NULL,
+			PRIMARY KEY(day, reason)
+		)`);
+	}
+	recordSummaryOutcomes(outcomes: Partial<Record<SummaryOutcome, number>>, now: number) {
+		const day = Math.floor(now / 86_400_000);
+		for (const reason of SUMMARY_OUTCOMES) {
+			const count = outcomes[reason];
+			if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1 || count > 100) continue;
+			this.sql.exec(`INSERT INTO notification_summary_counts (day, reason, count) VALUES (?, ?, ?)
+				ON CONFLICT(day, reason) DO UPDATE SET count = MIN(2147483647, count + excluded.count)`, day, reason, count);
+		}
+	}
+	summaryStats(now: number) {
+		return [...this.sql.exec(`SELECT day, reason, count FROM notification_summary_counts
+			WHERE day >= ? ORDER BY day DESC, reason`, Math.floor(now / 86_400_000) - 29)];
 	}
 	claim(eventId: string, now: number): { state: "claimed"; claim: DeliveryClaim } | { state: "busy" | "terminal" | "failed" } {
 		const owner = crypto.randomUUID();
@@ -70,6 +88,7 @@ export class DeliveryLedger {
 	}
 
 	cleanup(now: number) {
+		this.sql.exec("DELETE FROM notification_summary_counts WHERE day < ?", Math.floor(now / 86_400_000) - 29);
 		// Old Queue/DLQ events are rejected by age even after this tombstone expires.
 		this.sql.exec("DELETE FROM notification_deliveries WHERE updated_at < ? AND (status != 'sending' OR lease_until <= ?)", now - DELIVERY_RETENTION_MS, now);
 	}

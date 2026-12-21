@@ -732,7 +732,11 @@ no workers.dev or preview endpoint, attach this service binding:
   not subject, body, sender, OTP, credentials or raw exceptions.
   `credentialState` distinguishes unpaired and credential errors. Check
   Cloudflare's Queue/DLQ depth, age and quota separately. This does not
-  correlate each Queue acceptance to its final delivery; it adds no AI telemetry.
+  correlate each Queue acceptance to its final delivery. `summary` contains 30 UTC days
+  of installation-wide summary attempt counts (not delivered-message counts) by
+  fixed outcome. Disabled summaries are not counted. No mail, identifiers, model
+  responses or exception details enter this table. Metrics writes are best effort
+  and do not change delivery results or retries.
 - Diagnose before replay: fix configuration or quota failures. For ambiguous
   timeouts or crashes, verify the intended private chat to avoid a duplicate.
   Select the precise mailbox and email UUID from the failure record (or known

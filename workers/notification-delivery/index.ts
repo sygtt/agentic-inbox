@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { SummaryAI } from "./summary.ts";
+import type { SummaryAI, SummaryOutcome } from "./summary.ts";
 import { consumeBatch } from "./consumer.ts";
 import type { InboxReader } from "./contracts.ts";
 import type { NotificationDO } from "./durable-object.ts";
@@ -17,9 +17,19 @@ export interface NotificationEnv {
 export default {
 	// No public routes or management endpoints on the delivery Worker.
 	fetch() { return new Response("Not found", { status: 404 }); },
-	async queue(batch: MessageBatch<unknown>, env: NotificationEnv) {
+	async queue(batch: MessageBatch<unknown>, env: NotificationEnv, ctx: ExecutionContext) {
 		const store = env.NOTIFICATION_STATE.get(env.NOTIFICATION_STATE.idFromName("telegram"));
-		await consumeBatch(batch.messages, store, env.INBOX_NOTIFICATIONS, env.APP_ORIGIN, { summary: { ai: env.AI, model: env.NOTIFICATION_SUMMARY_MODEL } });
+		const outcomes: Partial<Record<SummaryOutcome, number>> = {};
+		await consumeBatch(batch.messages, store, env.INBOX_NOTIFICATIONS, env.APP_ORIGIN, {
+			summary: { ai: env.AI, model: env.NOTIFICATION_SUMMARY_MODEL, onOutcome: outcome => {
+				outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+			} },
+		});
+		if (Object.keys(outcomes).length) {
+			ctx.waitUntil(Promise.resolve().then(() => store.recordSummaryOutcomes(outcomes)).catch(() => {
+				console.warn("notification_summary_metrics", { reason: "write_unavailable" });
+			}));
+		}
 	},
 	async scheduled(_event: ScheduledController, env: NotificationEnv) {
 		await env.NOTIFICATION_STATE.get(env.NOTIFICATION_STATE.idFromName("telegram")).cleanup(Date.now());

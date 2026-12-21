@@ -67,3 +67,17 @@ test("summary requests omit private links even after upstream code masking",asyn
  assert.equal(await summarize(ctx,{model:SUMMARY_MODELS[0],ai:{run:async(_model,input)=>{sent=input.messages;return{response:"確認が必要です。"};}}}),"確認が必要です。");
  assertMasked(sent);
 });
+
+test("summary metrics expose only a fixed outcome and never affect delivery", async () => {
+ const outcomes: string[] = [];
+ const onOutcome = (outcome: string) => outcomes.push(outcome);
+ const c = context();
+ await summarize(c, {onOutcome});
+ await summarize(c, {onOutcome, model: SUMMARY_MODELS[0], ai: {run: async () => { throw Error("fixture private detail"); }}});
+ await summarize(c, {onOutcome, model: SUMMARY_MODELS[0], ai: {run: async () => ({response:"English only"})}});
+ c.settings.summariesEnabled = false;
+ await summarize(c, {onOutcome});
+ assert.deepEqual(outcomes, ["unconfigured", "provider_error", "invalid_output"]);
+ c.settings.summariesEnabled = true;
+ assert.equal(await summarize(c, {onOutcome: () => {throw Error("fixture");}, model: SUMMARY_MODELS[0], ai: {run: async () => ({response:"架空の予定です。"})}}), "架空の予定です。");
+});

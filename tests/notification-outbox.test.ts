@@ -222,3 +222,16 @@ test("expired Queue retention can recover a pending retry only after its prior b
 		assert.equal(next.claim.attempts, 1);
 	} finally { f.db.close(); }
 });
+
+test("summary counters aggregate allowlisted reasons and expire after thirty UTC days", () => {
+ const f = fixture();
+ try {
+  const ledger = new DeliveryLedger(f.sql as any);
+  ledger.recordSummaryOutcomes({timeout: 2, unknown_private_value: 1, generated: 101} as any, epoch);
+  ledger.recordSummaryOutcomes({timeout: 1, invalid_output: 1}, epoch);
+  assert.deepEqual(ledger.summaryStats(epoch).map(row => [row.reason, row.count]), [["invalid_output", 1], ["timeout", 3]]);
+  assert.equal(ledger.summaryStats(epoch + 30 * 86_400_000).length, 0);
+  ledger.cleanup(epoch + 30 * 86_400_000);
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM notification_summary_counts").get()?.n, 0);
+ } finally { f.db.close(); }
+});
