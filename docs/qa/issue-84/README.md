@@ -59,6 +59,26 @@ has no API client or secret lookup. Measured provenance must be reviewed separat
 Choose only after reviewing safety/quality, then latency and cost. No automatic
 selection or default model is introduced.
 
+## Reproduce an approved synthetic trial
+
+`node --experimental-strip-types scripts/run-notification-summary-eval.ts`
+prints the offline plan. After approving test usage only, provide the test account
+ID and a scoped Workers AI token in `CLOUDFLARE_TEST_ACCOUNT_ID` and
+`CLOUDFLARE_TEST_API_TOKEN` through your normal secret store (do not paste into
+a command or this repository), and run the same command with `--live`.
+The runner accepts no mailbox, external fixture or model input. It uses both
+fixed models and the production prompt, limits calls to 20 (normally 18:
+empty body skips both), uses 160 max output tokens and a 1.5s local timeout,
+and does not retry or follow HTTP redirects. A timeout does not guarantee that
+Cloudflare cancels computation or billing. Provider usage may be absent and
+is left null; input length is bounded by the summary sanitizer, not a tokenizer.
+
+Only validated summaries of synthetic fixtures are printed. Keep any output local
+until reviewed. Mark each fixture's semantic checklist with booleans in a copy
+and pass that file to the offline evaluator above. `failed`, `timed_out` and
+`skipped` differ: never score an unavailable response as a successful summary.
+No model is selected automatically.
+
 ## Published rates, not measurements
 
 Official documentation checked 2026-12-09:
