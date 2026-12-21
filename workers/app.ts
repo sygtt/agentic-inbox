@@ -119,8 +119,13 @@ export default {
 	async scheduled(_event: ScheduledEvent, env: Env) {
 		const cutoff = getTrashCutoff();
 		for (const mailbox of await listMailboxes(env.BUCKET)) {
+			const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailbox.id));
 			try {
-				const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailbox.id));
+				await stub.kickNotificationOutbox();
+			} catch {
+				console.warn("notification_outbox", { reason: "cron_repair_failed" });
+			}
+			try {
 				const mailboxStub = stub as unknown as {
 					purgeExpiredTrash: (expiration: string) => Promise<{
 						purgedCount: number;

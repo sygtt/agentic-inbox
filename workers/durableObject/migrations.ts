@@ -314,4 +314,24 @@ export const mailboxMigrations: Migration[] = [
 			);
 		`),
 	},
+	{
+		name: "19_add_inbound_notification_outbox",
+		sql: txn(`
+			CREATE TABLE notification_outbox (
+				email_id TEXT PRIMARY KEY NOT NULL REFERENCES emails(id) ON DELETE CASCADE,
+				mailbox_id TEXT NOT NULL,
+				disposition TEXT CHECK (disposition IN ('action-required', 'review')),
+				occurred_at TEXT NOT NULL,
+				created_at_ms INTEGER NOT NULL,
+				status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'queued', 'skipped', 'exhausted')),
+				attempts INTEGER NOT NULL DEFAULT 0,
+				operator_replays INTEGER NOT NULL DEFAULT 0 CHECK (operator_replays IN (0, 1)),
+				next_attempt_at INTEGER NOT NULL,
+				updated_at INTEGER NOT NULL,
+				last_error TEXT CHECK (last_error IN ('settings_unavailable', 'binding_missing', 'enqueue_failed'))
+			);
+			CREATE INDEX idx_notification_outbox_due ON notification_outbox(status, next_attempt_at);
+			CREATE INDEX idx_notification_outbox_age ON notification_outbox(updated_at);
+		`),
+	},
 ];

@@ -4,6 +4,8 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { NotificationOutbox, writeOutbox } from "../notifications/outbox";
+import { notificationSettings, type InboundNotificationOutcome } from "../../shared/notifications";
 import { finishInbound, isPendingInbound } from "../notifications/lifecycle";
 import { DurableObject } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/durable-sqlite";
@@ -141,11 +143,15 @@ export class MailboxDO extends DurableObject<Env> {
 	declare __DURABLE_OBJECT_BRAND: never;
 	db: ReturnType<typeof drizzle>;
 	private purgingTrashIds = new Set<string>();
+	private notificationOutbox: NotificationOutbox;
+	private notificationRelay: Promise<void> | null = null;
+	private alarmUpdates = Promise.resolve();
 
 	constructor(state: DurableObjectState, env: Env) {
 		super(state, env);
 		this.db = drizzle(this.ctx.storage, { schema });
 		applyMigrations(this.ctx.storage.sql, mailboxMigrations, this.ctx.storage);
+		this.notificationOutbox = new NotificationOutbox(this.ctx.storage.sql, this.env);
 	}
 
 	/**
@@ -877,8 +883,88 @@ export class MailboxDO extends DurableObject<Env> {
 		return persistEmailDisposition(this.ctx.storage, id, value, provenance);
 	}
 
-	async applyEmailTriageResult(id: string, result: PersistedEmailTriageResult, receiptToken?: string) {
-		return this.ctx.storage.transactionSync(() => {
+	/** Arm before committing intent; an empty alarm is harmless if the transaction fails. */
+	private armNotificationAlarm(when: number) {
+		const update = this.alarmUpdates.then(async () => {
+			const existing = await this.ctx.storage.getAlarm();
+			if (existing === null || existing > when) await this.ctx.storage.setAlarm(when);
+		});
+		this.alarmUpdates = update.catch(() => {});
+		return update;
+	}
+
+	private async prepareNotificationOutbox(mailboxId: string | undefined, id: string, token: string | undefined) {
+		if (!mailboxId || !token || !isPendingInbound(this.ctx.storage, id, token)) return undefined;
+		if (!this.ctx.id.equals(this.env.MAILBOX.idFromName(mailboxId))) return undefined;
+		try {
+			const object = await this.env.BUCKET.get(`mailboxes/${mailboxId}.json`);
+			if (!object || !notificationSettings(await object.json()).notificationsEnabled) return undefined;
+		} catch {
+			// There is no safe authorization to retain a send intent if consent could not be read.
+			console.warn("notification_outbox", { reason: "initial_consent_unavailable" });
+			return undefined;
+		}
+		try { await this.armNotificationAlarm(Date.now() + 1000); }
+		catch { console.warn("notification_outbox", { reason: "alarm_schedule_failed" }); }
+		return mailboxId;
+	}
+
+	async kickNotificationOutbox() {
+		this.notificationOutbox.cleanup();
+		const next = this.notificationOutbox.nextAlarm();
+		if (next !== null) await this.armNotificationAlarm(next);
+	}
+
+	async alarm() {
+		if (this.notificationRelay) return this.notificationRelay;
+		this.notificationRelay = (async () => {
+			if (this.notificationOutbox.nextAlarm() === null) return;
+			// Commit a wake before Queue I/O so a crash cannot permanently consume the alarm.
+			await this.armNotificationAlarm(Date.now() + 60_000);
+			await this.notificationOutbox.relay();
+			await this.kickNotificationOutbox();
+		})();
+		try { await this.notificationRelay; }
+		finally { this.notificationRelay = null; }
+	}
+
+	async getNotificationOutboxStats() {
+		return { counts: this.notificationOutbox.stats(), recentFailures: this.notificationOutbox.recentFailures() };
+	}
+
+	async getNotificationRecoveryCandidate(mailboxId: string, emailId: string) {
+		return this.notificationOutbox.recoveryCandidate(mailboxId, emailId);
+	}
+
+	async requeueNotificationOutbox(mailboxId: string, emailId: string) {
+		// Alarm before the SQL write for the same reason as the initial enqueue.
+		await this.armNotificationAlarm(Date.now() + 1000);
+		return this.notificationOutbox.requeue(mailboxId, emailId);
+	}
+
+	// Notification storage faults do not turn a valid triage into a failed triage.
+	private writeTriageAndOutbox<T>(mailboxId: string | undefined, id: string, persist: () => T, outcome: (result: T) => InboundNotificationOutcome | null | undefined): T {
+		let notificationWriteFailed = false;
+		const write = (mailboxId?: string) => this.ctx.storage.transactionSync(() => {
+			const result = persist();
+			const terminal = outcome(result);
+			if (mailboxId && terminal) {
+				try { writeOutbox(this.ctx.storage, mailboxId, id, terminal); }
+				catch (error) { notificationWriteFailed = true; throw error; }
+			}
+			return result;
+		});
+		try { return write(mailboxId); }
+		catch (error) {
+			if (!notificationWriteFailed) throw error;
+			console.warn("notification_outbox", { reason: "intent_write_failed" });
+			return write();
+		}
+	}
+
+	async applyEmailTriageResult(id: string, result: PersistedEmailTriageResult, receiptToken?: string, mailboxId?: string) {
+		const outboxMailbox = await this.prepareNotificationOutbox(mailboxId, id, receiptToken);
+		return this.writeTriageAndOutbox(outboxMailbox, id, () => {
 			const config = readTriagePolicy(this.ctx.storage);
 			const predictedDisposition = decideDisposition(result.features, config.policy);
 			const persisted = persistEmailTriageResult(this.ctx.storage, id, {
@@ -890,7 +976,7 @@ export class MailboxDO extends DurableObject<Env> {
 				...persisted, predictedDisposition,
 				notificationOutcome: finishInbound(this.ctx.storage, id, receiptToken, predictedDisposition),
 			} : null;
-		});
+		}, result => result?.notificationOutcome);
 	}
 
 	async archiveAutoFiledEmailIfInInbox(id: string) {
@@ -914,12 +1000,13 @@ export class MailboxDO extends DurableObject<Env> {
 		return reapplyTriagePolicy(this.ctx.storage, ids, expectedRevision);
 	}
 
-	async markEmailTriageFailed(id: string, receiptToken?: string) {
-		return this.ctx.storage.transactionSync(() => {
+	async markEmailTriageFailed(id: string, receiptToken?: string, mailboxId?: string) {
+		const outboxMailbox = await this.prepareNotificationOutbox(mailboxId, id, receiptToken);
+		return this.writeTriageAndOutbox(outboxMailbox, id, () => {
 			if (receiptToken && !isPendingInbound(this.ctx.storage, id, receiptToken)) return null;
 			const marker = persistEmailTriageFailure(this.ctx.storage, id);
 			return marker ? { ...marker, notificationOutcome: finishInbound(this.ctx.storage, id, receiptToken, null) } : null;
-		});
+		}, result => result?.notificationOutcome);
 	}
 
 	async getEmailTriageAnalysis(id: string) {

@@ -7,7 +7,6 @@ import { buildSync } from "esbuild";
 import { Miniflare } from "miniflare";
 import ts from "typescript";
 import { notificationSettings } from "../shared/notifications.ts";
-import { enqueueInboundNotification } from "../workers/notifications/producer.ts";
 import { readNotificationContext, NOTIFICATION_TEXT_LIMIT } from "../workers/notifications/context.ts";
 import { MailboxSettingsSchema, saveMailboxSettings } from "../workers/notifications/settings.ts";
 import * as triage from "../workers/lib/email-triage.ts";
@@ -19,7 +18,6 @@ import * as folders from "../shared/folders.ts";
 const mailboxId = "test@example.com";
 const emailId = "12345678-1234-4234-8234-123456789abc";
 const receivedAt = "2026-01-01T00:00:00.000Z";
-const outcome = { type: "email.received.triaged", disposition: "review", occurredAt: receivedAt } as const;
 const features = {
 	category: { choice: "other", confidence: 1, probabilities: { other: 1 } },
 	requiresReply: 0, requiresAction: 0.5, hasDeadline: 0, financialImpact: 0, securityRelevance: 0,
@@ -57,24 +55,6 @@ test("notification consent is strict, defaults OFF, preserves legacy settings an
 	assert.deepEqual(b.value(), previous);
 });
 
-test("OFF and missing binding preserve receive; ON failures log identifiers and fixed error codes only", async () => {
-	const events: any[] = [], logs: any[] = [];
-	const env: any = { BUCKET: bucket(), NOTIFICATION_QUEUE: { send: async (value: any) => events.push(value) } };
-	await enqueueInboundNotification(env, mailboxId, emailId, outcome, (...v) => logs.push(v));
-	assert.equal(events.length, 0);
-	env.BUCKET = bucket({ notificationsEnabled: true });
-	await enqueueInboundNotification(env, mailboxId, emailId, outcome);
-	assert.deepEqual(Object.keys(events[0]).sort(), ["schemaVersion", "eventId", "type", "mailboxId", "emailId", "disposition", "occurredAt"].sort());
-	assert.equal(events[0].eventId, JSON.stringify(["inbound-v1", mailboxId, emailId]));
-	delete env.NOTIFICATION_QUEUE;
-	await enqueueInboundNotification(env, mailboxId, emailId, outcome, (...v) => logs.push(v));
-	assert.match(JSON.stringify(logs), /binding_missing/);
-	env.NOTIFICATION_QUEUE = { send: async () => { throw new Error("untrusted failure detail"); } };
-	await enqueueInboundNotification(env, mailboxId, emailId, outcome, (...v) => logs.push(v));
-	assert.match(JSON.stringify(logs), /queue_send_failed/);
-	assert.ok(!JSON.stringify(logs).includes("untrusted failure detail"));
-});
-
 // Load the actual Agent handler with only provider/runtime boundaries replaced.
 function loadAgent(stub: any, analyze: () => Promise<any>) {
 	const source = readFileSync(new URL("../workers/agent/index.ts", import.meta.url), "utf8");
@@ -88,7 +68,6 @@ function loadAgent(stub: any, analyze: () => Promise<any>) {
 		"../lib/email-triage": { ...triage, analyzeInboundEmail: analyze },
 		"./triage-failure": { handleTriageFailure },
 		"./auto-archive": { archiveAutoFiledEmail },
-		"../notifications/producer": { enqueueInboundNotification },
 		"../../shared/folders": folders,
 	};
 	const require = createRequire(import.meta.url);
@@ -98,20 +77,52 @@ function loadAgent(stub: any, analyze: () => Promise<any>) {
 
 test("actual mailbox lifecycle, Agent success/failure, duplicate triggers and private RPC in local workerd", async (t) => {
 	const script = buildSync({
-		stdin: { contents: 'export {MailboxDO} from "./workers/durableObject/index.ts"; export {NotificationService} from "./workers/notifications/rpc.ts"; import {app} from "./workers/index.ts"; export default {fetch(request,env,ctx){return app.fetch(request,env,ctx)}};', resolveDir: process.cwd() },
+		stdin: { contents: `
+			import {MailboxDO} from "./workers/durableObject/index.ts";
+			export {NotificationService} from "./workers/notifications/rpc.ts";
+			export {NotificationOps} from "./workers/notification-delivery/operations.ts";
+			export {NotificationDO} from "./workers/notification-delivery/durable-object.ts";
+			import {app} from "./workers/index.ts";
+			export class TestMailbox extends MailboxDO {
+				constructor(ctx, env) {
+					super(ctx, {...env, NOTIFICATION_QUEUE: {async send(event) {
+						if (await env.BUCKET.head("fixture/fail-queue")) throw new Error("synthetic queue failure");
+						await env.BUCKET.put("fixture/events/" + event.emailId, JSON.stringify(event));
+					}}});
+				}
+				async flushFixture() { await this.alarm(); }
+				async faultFixture(on) {
+					if (on) this.ctx.storage.sql.exec("CREATE TRIGGER fail_intent BEFORE INSERT ON notification_outbox BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+					else this.ctx.storage.sql.exec("DROP TRIGGER fail_intent");
+				}
+			}
+			export default {fetch(request,env,ctx){return app.fetch(request,env,ctx)}};
+		`, resolveDir: process.cwd() },
 		bundle: true, write: false, format: "esm", platform: "neutral", external: ["cloudflare:*"],
 	}).outputFiles[0].text;
 	const mf = new Miniflare({
 		name: "notification-test", modules: true, script, compatibilityDate: "2025-11-28", compatibilityFlags: ["nodejs_compat"],
-		durableObjects: { MAILBOX: { className: "MailboxDO", useSQLite: true } }, r2Buckets: ["BUCKET"],
-		serviceBindings: { NOTIFICATION: { name: "notification-test", entrypoint: "NotificationService" } },
+		durableObjects: {
+			MAILBOX: { className: "TestMailbox", useSQLite: true },
+			NOTIFICATION_STATE: { className: "NotificationDO", useSQLite: true },
+		},
+		r2Buckets: ["BUCKET"],
+		serviceBindings: {
+			NOTIFICATION: { name: "notification-test", entrypoint: "NotificationService" },
+			INBOX_NOTIFICATIONS: { name: "notification-test", entrypoint: "NotificationService" },
+			OPS: { name: "notification-test", entrypoint: "NotificationOps" },
+		},
 	});
 	try {
 		const ns = await mf.getDurableObjectNamespace("MAILBOX");
 		const stub: any = ns.get(ns.idFromName(mailboxId));
 		const r2 = await mf.getR2Bucket("BUCKET");
 		await r2.put(`mailboxes/${mailboxId}.json`, JSON.stringify({ notificationsEnabled: true }));
-		const sent: any[] = [];
+		async function observed(id: string) {
+			await stub.flushFixture();
+			const saved = await r2.get(`fixture/events/${id}`);
+			return saved ? await saved.json() as any : null;
+		}
 		let selected: any = features;
 		let providerFailure = false;
 		const Agent = loadAgent(stub, async () => {
@@ -119,7 +130,7 @@ test("actual mailbox lifecycle, Agent success/failure, duplicate triggers and pr
 			return { features: selected, model: "synthetic" };
 		});
 		const agent = new Agent();
-		agent.env = { BUCKET: r2, NOTIFICATION_QUEUE: { send: async (event: any) => { sent.push(event); } } };
+		agent.env = { BUCKET: r2 };
 		let counter = 0;
 		async function inbound(token: string | null = "synthetic-receipt") {
 			const id = `12345678-1234-4234-8234-${String(++counter).padStart(12, "0")}`;
@@ -130,75 +141,86 @@ test("actual mailbox lifecycle, Agent success/failure, duplicate triggers and pr
 			for (const expected of ["action-required", "review", "auto-file"]) {
 				selected = { ...features, requiresAction: expected === "action-required" ? 1 : expected === "review" ? 0.5 : 0, bulkMarketing: expected === "auto-file" ? 1 : 0, category: expected === "auto-file" ? { choice: "marketing", confidence: 1, probabilities: { marketing: 1 } } : features.category };
 				const data = await inbound();
-				const before = sent.length;
 				const result = await agent.handleNewEmail(data);
 				assert.equal(result.predictedDisposition, expected);
-				assert.equal(sent.length - before, expected === "auto-file" ? 0 : 1);
+				assert.equal((await observed(data.emailId))?.disposition, expected === "auto-file" ? undefined : expected);
 				assert.equal((await stub.getEmail(data.emailId)).folder_id, expected === "auto-file" ? "archive" : "inbox");
 				await agent.handleNewEmail(data);
-				assert.equal(sent.length - before, expected === "auto-file" ? 0 : 1);
+				assert.equal((await observed(data.emailId))?.disposition, expected === "auto-file" ? undefined : expected);
 			}
 		});
-		await t.test("OFF, legacy settings and unbound producer do not affect triage or emit", async () => {
+		await t.test("OFF and legacy settings do not retain an intent or affect triage", async () => {
 			selected = features;
-			const before = sent.length;
-			for (const settings of [{}, { notificationsEnabled: false }, { notificationsEnabled: true }]) {
+			for (const settings of [{}, { notificationsEnabled: false }]) {
 				await r2.put(`mailboxes/${mailboxId}.json`, JSON.stringify(settings));
-				if (settings.notificationsEnabled === true) delete agent.env.NOTIFICATION_QUEUE;
-				assert.equal((await agent.handleNewEmail(await inbound())).status, "triaged");
-				assert.equal(sent.length, before);
+				const data = await inbound();
+				assert.equal((await agent.handleNewEmail(data)).status, "triaged");
+				assert.equal(await observed(data.emailId), null);
 			}
-			agent.env.NOTIFICATION_QUEUE = { send: async (event: any) => { sent.push(event); } };
 			await r2.put(`mailboxes/${mailboxId}.json`, JSON.stringify({ notificationsEnabled: true }));
 		});
 		await t.test("manual disposition and reanalysis never publish; manual tags remain protected", async () => {
 			selected = features;
 			const data = await inbound();
 			await stub.setEmailDisposition(data.emailId, "auto-file", "manual");
-			const before = sent.length;
 			await agent.handleNewEmail({ ...data, receiptToken: undefined });
-			assert.equal(sent.length, before);
+			assert.equal(await observed(data.emailId), null);
 			assert.ok((await stub.getEmailTags(data.emailId)).some((tag: any) => tag.tag === "disposition:auto-file" && tag.provenance === "manual"));
 			// Legacy stored messages have no receipt and cannot publish even with a supplied token.
 			const legacy = await inbound(null);
 			await agent.handleNewEmail({ ...legacy, receiptToken: "wrong-receipt" });
-			assert.equal(sent.length, before);
+			assert.equal(await observed(data.emailId), null);
 		});
-		await t.test("Agent failure and rejected/non-2xx trigger converge on one event; missing mail never publishes", async () => {
+		await t.test("Agent failure and rejected/non-2xx trigger converge on one intent; missing mail never publishes", async () => {
 			const data = await inbound();
 			providerFailure = true;
-			const before = sent.length;
 			assert.equal((await agent.handleNewEmail(data)).status, "triage_failed");
-			const marker = async () => {
-				const result = await stub.markEmailTriageFailed(data.emailId, data.receiptToken);
-				await enqueueInboundNotification(agent.env, mailboxId, data.emailId, result?.notificationOutcome);
-				return result;
-			};
+			const marker = () => stub.markEmailTriageFailed(data.emailId, data.receiptToken, mailboxId);
 			await handleTriageTriggerFailure(async () => new Response("failed", { status: 500 }), marker, () => {});
 			await handleTriageTriggerFailure(async () => { throw new Error("synthetic transport failure"); }, marker, () => {});
-			assert.equal(sent.length - before, 1);
-			assert.equal(sent.at(-1).type, "email.received.triage_failed");
-			assert.equal(sent.at(-1).disposition, null);
+			const failed = await observed(data.emailId);
+			assert.equal(failed.type, "email.received.triage_failed");
+			assert.equal(failed.disposition, null);
 			await agent.handleNewEmail({ ...data, emailId });
-			assert.equal(sent.length - before, 1);
+			assert.equal(await observed(emailId), null);
 			for (const trigger of [async () => new Response(null, { status: 502 }), async () => { throw new Error("synthetic rejection"); }]) {
 				const fresh = await inbound();
-				await handleTriageTriggerFailure(trigger, async () => {
-					const result = await stub.markEmailTriageFailed(fresh.emailId, fresh.receiptToken);
-					await enqueueInboundNotification(agent.env, mailboxId, fresh.emailId, result?.notificationOutcome);
-					return result;
-				}, () => {});
-				assert.equal(sent.at(-1).emailId, fresh.emailId);
+				await handleTriageTriggerFailure(trigger, () => stub.markEmailTriageFailed(fresh.emailId, fresh.receiptToken, mailboxId), () => {});
+				assert.equal((await observed(fresh.emailId)).emailId, fresh.emailId);
 			}
 			providerFailure = false;
 		});
 		await t.test("Queue failures and late rejected triggers cannot add triage:error after success", async () => {
 			selected = features;
 			const data = await inbound();
-			agent.env.NOTIFICATION_QUEUE.send = async () => { throw new Error("synthetic queue failure"); };
+			await r2.put("fixture/fail-queue", "1");
 			assert.equal((await agent.handleNewEmail(data)).status, "triaged");
-			assert.equal(await stub.markEmailTriageFailed(data.emailId, data.receiptToken), null);
+			assert.equal(await observed(data.emailId), null);
+			assert.ok((await stub.getNotificationOutboxStats()).counts.some((row: any) => row.status === "pending" && row.reason === "enqueue_failed"));
+			assert.equal(await stub.markEmailTriageFailed(data.emailId, data.receiptToken, mailboxId), null);
 			assert.ok(!(await stub.getEmailTags(data.emailId)).some((tag: any) => tag.tag === "triage:error"));
+			await r2.delete("fixture/fail-queue");
+		});
+		await t.test("intent SQL failure rolls back its transaction and does not turn a persisted triage into a failure", async () => {
+			const data = await inbound();
+			await stub.faultFixture(true);
+			try {
+				assert.equal((await agent.handleNewEmail(data)).status, "triaged");
+				assert.ok(await stub.getEmailTriageAnalysis(data.emailId));
+				assert.equal(await observed(data.emailId), null);
+			} finally { await stub.faultFixture(false); }
+			await agent.handleNewEmail(data);
+			assert.equal(await observed(data.emailId), null);
+			assert.equal(await stub.markEmailTriageFailed(data.emailId, data.receiptToken, mailboxId), null);
+		});
+		await t.test("a real local DO alarm queues an event without a kick", async () => {
+			const data = await inbound();
+			await agent.handleNewEmail(data);
+			const end = Date.now() + 6_000;
+			while (!await r2.head(`fixture/events/${data.emailId}`) && Date.now() < end) {
+				await new Promise(resolve => setTimeout(resolve, 75));
+			}
+			assert.ok(await r2.head(`fixture/events/${data.emailId}`));
 		});
 		await t.test("mailbox settings API rejects non-booleans and merges existing fields", async () => {
 			await r2.put(`mailboxes/${mailboxId}.json`, JSON.stringify({ fromName: "Example", showSendingActions: false }));
@@ -224,6 +246,17 @@ test("actual mailbox lifecycle, Agent success/failure, duplicate triggers and pr
 			await stub.deleteEmail(data.emailId);
 			assert.equal(await service.getEmailContext(mailboxId, data.emailId), null);
 			assert.equal((await mf.dispatchFetch("https://inbox.example/getEmailContext")).status, 404);
+		});
+		await t.test("operator entrypoint works only as private RPC and requires explicit one-event confirmation", async () => {
+			const ops = (await mf.getBindings() as any).OPS;
+			const report = await ops.stats(mailboxId);
+			assert.equal(report.credentialState, "unpaired");
+			assert.ok(Array.isArray(report.outbox.counts));
+			assert.ok(Array.isArray(report.delivery.counts));
+			assert.equal((await ops.stats("other@example.com")).outbox, null);
+			assert.equal((await ops.replayOne(mailboxId, emailId, "")).status, "confirmation_required");
+			assert.equal((await ops.replayOne(mailboxId, "wrong-id", "replay-one-notification")).status, "ineligible");
+			assert.equal((await mf.dispatchFetch("https://inbox.example/replayOne")).status, 404);
 		});
 	} finally { await mf.dispose(); }
 });
@@ -298,6 +331,7 @@ test("additive migration preserves old mail without backfilling receipt eligibil
 		applyMigrations(sql as any, mailboxMigrations);
 		assert.equal(database.prepare("SELECT subject FROM emails WHERE id = ?").get(emailId).subject, "Existing mail");
 		assert.equal(database.prepare("SELECT count(*) AS n FROM inbound_notification_receipts").get().n, 0);
+		assert.equal(database.prepare("SELECT count(*) AS n FROM notification_outbox").get().n, 0);
 	} finally { database.close(); }
 });
 

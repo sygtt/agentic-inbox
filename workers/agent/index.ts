@@ -4,7 +4,6 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { enqueueInboundNotification } from "../notifications/producer";
 import { AIChatAgent } from "@cloudflare/ai-chat";
 import {
 	streamText,
@@ -375,17 +374,13 @@ export class EmailAgent extends AIChatAgent<any> {
 				predictedDisposition,
 				schemaVersion: TRIAGE_SCHEMA_VERSION,
 				policyVersion: TRIAGE_POLICY_VERSION,
-			}, emailData.receiptToken);
+			}, emailData.receiptToken, emailData.mailboxId);
 
 			if (!persisted) return { status: "email_not_found" };
 		} catch (e) {
 			return handleTriageFailure(
 				e,
-				async () => {
-					const marker = await stub.markEmailTriageFailed(emailData.emailId, emailData.receiptToken);
-					await enqueueInboundNotification(env, emailData.mailboxId, emailData.emailId, marker?.notificationOutcome);
-					return marker;
-				},
+				() => stub.markEmailTriageFailed(emailData.emailId, emailData.receiptToken, emailData.mailboxId),
 			);
 		}
 		const outcome = {
@@ -393,7 +388,6 @@ export class EmailAgent extends AIChatAgent<any> {
 			predictedDisposition: persisted.predictedDisposition,
 			dispositionApplied: persisted.dispositionApplied,
 		};
-		await enqueueInboundNotification(env, emailData.mailboxId, emailData.emailId, persisted.notificationOutcome);
 		await archiveAutoFiledEmail(stub, emailData.emailId, outcome);
 		return outcome;
 	}

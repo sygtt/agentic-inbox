@@ -5,7 +5,6 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { registerIntegrationRoutes } from "./integrations/api";
-import { enqueueInboundNotification } from "./notifications/producer";
 import { MailboxSettingsSchema, saveMailboxSettings } from "./notifications/settings";
 import { registerAppearanceRoutes } from "./lib/appearance-api";
 import { type Context, Hono } from "hono";
@@ -479,11 +478,7 @@ async function receiveEmail(event: InboundEmailEvent, env: Env, ctx: ExecutionCo
 				body: JSON.stringify({ mailboxId, emailId: messageId, receiptToken, sender: (parsedEmail.from?.address || "").toLowerCase(), subject: parsedEmail.subject || "", threadId }),
 			}));
 		},
-		async () => {
-			const marker = await stub.markEmailTriageFailed(messageId, receiptToken);
-			await enqueueInboundNotification(env, mailboxId, messageId, marker?.notificationOutcome);
-			return marker;
-		},
+		() => stub.markEmailTriageFailed(messageId, receiptToken, mailboxId),
 	));
 }
 

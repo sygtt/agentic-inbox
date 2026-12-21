@@ -22,6 +22,10 @@ export class NotificationDO extends DurableObject<KeyEnv> {
 	async finish(eventId: string, owner: string, status: DeliveryStatus, reason: FailureReason | null, now: number, retryAt?: number) {
 		return this.ledger.finish(eventId, owner, status, reason, now, retryAt);
 	}
+	async prepareDeliveryRecovery(eventId: string, generation: string, now: number) {
+		return this.ctx.storage.transactionSync(() => this.ledger.prepareRecovery(eventId, generation, now));
+	}
+	async getDeliveryStats(now: number) { return this.ledger.stats(now); }
 	async cleanup(now: number) { this.ledger.cleanup(now); this.integrations.cleanup(); }
 	async manageIntegration(session:string, command:unknown) { return this.integrations.manage(session,command); }
 	async getIntegration(): Promise<VerifiedTelegramIntegration | null> {

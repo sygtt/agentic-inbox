@@ -676,19 +676,11 @@ payload is defined in `shared/notifications.ts`: `schemaVersion`, `eventId`, `ty
 `mailboxId`, `emailId`, `disposition`, `occurredAt`. The event ID is the unambiguous
 JSON tuple `["inbound-v1", mailboxId, emailId]`, independent of success/failure.
 No subject, sender, body, code or receipt token is queued, including in a DLQ.
-Settings OFF suppress enqueue; an absent binding preserves normal receiving.
-Registration failures log only mailbox/email identifiers and fixed error codes,
-never the exception text. Queue sending is outside the successful triage catch.
-
-This is best-effort registration, **not an outbox or exactly-once delivery**.
-The receipt is settled before enqueue, including when settings are OFF or the
-binding is missing. A crash, settings-read failure, or send failure can lose the
-notification and is not automatically retried by another triage invocation. Queue
-delivery itself can repeat; a future consumer must deduplicate using `eventId`.
-No delivery history, consumer, Telegram API or new provider request is implemented.
+Phase 5 persists an outbox row before Queue delivery, as described below.
+The Queue is optional; a missing binding does not affect receiving or triage.
 
 `NotificationService` is a named `WorkerEntrypoint` exported from `workers/app.ts`
-for a private Service Binding. Its only application method, `getEmailContext`, is
+for a private Service Binding. Its delivery method, `getEmailContext`, is
 read-only and validates canonical mailbox and UUID email IDs before registry and
 mailbox-scoped storage lookup. Invalid/missing/deleted messages return `null`;
 Trash/moved messages return their **current** folder ID. It has no HTTP fetch
@@ -713,6 +705,35 @@ and current OTP consent, and use only masked fields for any future AI summary.
 The read is a snapshot, not an atomic consent lock spanning external delivery.
 Keep notifications OFF in production until the separately reviewed consumer and
 bindings are ready; Phase 1 does not configure or deploy those resources.
+
+### Durable outbox and recovery (Phase 5, Issue #85)
+
+MailboxDO migration 19 adds identifier-only intents with terminal disposition,
+event time, Queue status, bounded retry state and a fixed error code. For a
+notification-enabled mailbox, intent insertion, receipt settlement and either
+successful triage or a stored failure marker share a SQLite transaction.
+Non-2xx or rejected Agent triggers use the same failure-marker transaction.
+Unsaved mail, old mail, manual changes and reanalysis create no intent. If
+initial consent cannot be read, no send is authorized. If an intent insert
+fails, the transaction rolls back and retries the triage/receipt without an
+intent, logging a fixed reason. These fail-safe cases can lose notifications.
+
+A mailbox alarm relays at most 20 due intents per invocation and rechecks current
+consent, folder, existence and seven-day age. Failed enqueues back off from one
+minute to 30 minutes and stop after 32 attempts. The relay pre-arms a safety wake
+before Queue I/O; the daily app cron repairs missed alarm scheduling. A crash
+between Queue acceptance and local marking can repeat the identical event ID;
+consumer leases and tombstones deduplicate recorded deliveries. The outbox
+retains rows for 30 days from last update; deletion of the email cascades.
+
+`NotificationOps`, a private named entrypoint on the notification Worker,
+reports bounded identifier-only failure records, counts and backlog age.
+One explicit replay reserves a single recovery for the same active generation,
+then requeues the canonical intent. The mailbox independently allows only one
+operator requeue even if the delivery Worker has not consumed the first. It never uses an arbitrary raw DLQ payload.
+The consumer checks current consent, age, generation, state and OTP TTL again.
+See DEVELOPMENT for operations, rollback and Cloudflare Free retention limits.
+
 
 ## Telegram delivery Worker (Phase 2, Issue #82)
 
@@ -786,8 +807,8 @@ A daily notification-only scheduled handler removes older ledger rows; it does
 not delete mail. Expired events still cannot send after tombstone cleanup. Never
 shorten retention below the approved replay/Queue/DLQ window. A Telegram success
 followed by a crash before marking `delivered` can result in a duplicate on lease
-recovery: exactly-once is not guaranteed. Phase 1 enqueue loss is unchanged;
-transactional outbox/recovery observability remains Phase 5.
+recovery: exactly-once is not guaranteed. The outbox recovers Queue enqueue
+failures; it cannot eliminate this post-send ambiguity.
 
 ## Application-wide Telegram integrations (Phase 3, Issue #83)
 
