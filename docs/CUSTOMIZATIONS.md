@@ -1169,10 +1169,11 @@ belong to a separate consumer phase and are not added here.
 Main areas: `workers/notifications/`, shared event types, inbound handler/Agent,
 MailboxDO/migrations, Settings UI and mailbox types. Migration 18 is additive and
 does not backfill existing mail; receipt state cascades with email deletion.
-No outbox or delivery ledger is added: first terminal outcome wins, and Queue
-registration is best effort with an at-most-one attempt per receipt. Crashes or
-send failures can lose events. Consumers must handle Queue duplicates and recheck
-current settings/existence. See ARCHITECTURE for the exact failure and RPC contract.
+Issue #85 supersedes best-effort registration with an additive MailboxDO outbox
+(migration 19) and per-mailbox alarm. The consumer still deduplicates and rechecks
+current settings/existence. The outbox and selective recovery do not store
+message content or extend code lifetime. Old code ignores the additive table; do
+not delete outbox rows or deduplication tombstones just to roll back source.
 
 Upstream conflict risk: medium around receive, triage persistence, mailbox
 settings and entrypoint exports; new behavior is otherwise isolated. No new npm
@@ -1203,8 +1204,8 @@ triage and Access are unchanged. No new dependencies or production credentials.
 The Phase 2 credential provider initially returned `null`; Phase 3 now supplies
 the encrypted verified pair. There is no permanent token/chat
 configuration fallback. See ARCHITECTURE/DEVELOPMENT for 7-day replay/30-day
-retention, generation semantics, bounded errors/DLQ, rollback and unresolved
-exactly-once/enqueue-loss limits. Do not enable production until Phase 3 and
+retention, generation semantics, bounded errors/DLQ, rollback and the remaining
+limits of automatic and selective recovery. Do not enable production until Phase 3 and
 separately authorized resource/secret/deployment work have been reviewed.
 Upstream conflict risk is low: only the route list touches an upstream module;
 all delivery infrastructure is separate and can be reverted independently.

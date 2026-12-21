@@ -691,26 +691,72 @@ Configuration review before any approved release:
   [SQLite DO storage](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/),
   [Telegram sendMessage](https://core.telegram.org/bots/api#sendmessage),
   [copy buttons](https://core.telegram.org/bots/api#copytextbutton).
-  Reviewed 2026-12-09: retry delay max 24 hours; unconsumed DLQ defaults to four
-  days. Queue retention is configurable and must be reviewed before deployment;
-  the ledger's 30 days covers up to 14 days each for source/DLQ, but the consumer
-  intentionally never sends events over seven days old. Retention and supported
-  client copy-button behavior are operational limits, not unlimited recovery.
+  Reviewed 2026-12-21: retry delay is at most 24 hours. On the Free plan each
+  Queue, including a DLQ, retains messages for a fixed 24 hours and the plan
+  includes 10,000 operations/day. The generic four-day default and longer
+  configurable limits do not apply on Free. See
+  [Queue pricing](https://developers.cloudflare.com/queues/platform/pricing/).
+  The consumer never sends an event over seven days old. The DLQ is not an archive.
 
-Recovery/rollback: keep consent OFF or stop the consumer through an approved
-configuration change, then revert the Phase 2 source/config on its own Worker.
-The existing inbox/producer and MailboxDO schema are unaffected. Preserve the
-SQLite ledger and its tombstones; deleting them can permit duplicates. No reverse
-migration or resource deletion is required. Phase 3 must supply the encrypted
-credential provider; Phase 5 adds selective operational recovery. Until then,
-inspect Queue/DLQ metrics with authorized tools and retain identifier-only records;
-do not perform unconditional replay or paste message/credential data into logs.
+Rollback: keep consent OFF or stop the consumer in an approved configuration
+change. Preserve outbox rows and delivery tombstones (30 days). Older app source
+ignores the additive schemas and restores the best-effort path for new mail; it
+does not reconstruct missed intents. No reverse migration or resource deletion
+is required. Check Queue/DLQ metrics with authorized tools. Never unconditionally
+redrive a DLQ or paste notification data or credentials into logs.
 
 Local tests verify links and current-folder resolution, payload copy metadata,
 concurrency, retries, lease recovery and expired-code behavior. Real desktop/mobile
 Telegram copy actions, Cloudflare Access sign-in redirects, deployed cross-Worker
 bindings, actual Queue/DLQ transitions and live sends still require separately
 approved verification. Mock/local checks do not establish those behaviors.
+
+## Notification operations (Phase 5)
+
+The optional `NotificationOps` named entrypoint on the delivery Worker has no
+HTTP route. In an authorized maintenance Worker with a **private trigger** and
+no workers.dev or preview endpoint, attach this service binding:
+
+```jsonc
+"services": [{
+  "binding": "NOTIFICATION_OPS",
+  "service": "agentic-inbox-notifications",
+  "entrypoint": "NotificationOps"
+}]
+```
+
+- Call `await env.NOTIFICATION_OPS.stats(mailboxId)` for one registered mailbox.
+  `outbox.counts` groups states and pending age for that mailbox;
+  `delivery.counts` covers the installation-wide delivery ledger. Each has
+  up to 20 recent failure records containing identifiers and fixed codes,
+  not subject, body, sender, OTP, credentials or raw exceptions.
+  `credentialState` distinguishes unpaired and credential errors. Check
+  Cloudflare's Queue/DLQ depth, age and quota separately. This does not
+  correlate each Queue acceptance to its final delivery; it adds no AI telemetry.
+- Diagnose before replay: fix configuration or quota failures. For ambiguous
+  timeouts or crashes, verify the intended private chat to avoid a duplicate.
+  Select the precise mailbox and email UUID from the failure record (or known
+  retained mail). Call
+  `await env.NOTIFICATION_OPS.replayOne(mailboxId, emailId, "replay-one-notification")`
+  once. `submitted` means requeued, not delivered. `ineligible` means
+  source/consent/age/activation checks failed; `suppressed` means ledger rules
+  disallow replay. An `unavailable` result warrants checking the bindings and
+  credentials. Do not bulk replay or use raw DLQ payloads.
+- Marked delivered/skipped events and ambiguous in-flight ledger claims remain
+  blocked. An eligible failed event is tied to the same active generation; if
+  the original exhausted outbox entry never queued, a recovery can use its
+  retained intent while it is at most seven days old and the email did not predate the
+  current binding. Re-pairing does not permit historical delivery. OTPs are
+  recomputed by the consumer and still expire after five minutes.
+- `initial_consent_unavailable`, `intent_write_failed`,
+  `alarm_schedule_failed` and `cron_repair_failed` are fixed log codes. Only
+  committed notification intents are recoverable; no mail is backfilled.
+
+Review [Durable Object alarms](https://developers.cloudflare.com/durable-objects/api/alarms/).
+Test locally with `node --experimental-strip-types --test tests/notification-outbox.test.ts tests/notifications.test.ts tests/notification-delivery.test.ts`.
+No remote Queue/DLQ, credentials, test messages or deployment are needed to
+run these tests.
+
 
 ## Telegram pairing setup and verification (Phase 3)
 

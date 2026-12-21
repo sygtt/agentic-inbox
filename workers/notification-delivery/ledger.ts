@@ -15,6 +15,10 @@ export class DeliveryLedger {
 			owner TEXT, lease_until INTEGER NOT NULL DEFAULT 0, generation TEXT,
 			updated_at INTEGER NOT NULL, delivered_at INTEGER, failure_reason TEXT
 		)`);
+		this.sql.exec(`CREATE TABLE IF NOT EXISTS notification_delivery_recoveries (
+			event_id TEXT PRIMARY KEY REFERENCES notification_deliveries(event_id) ON DELETE CASCADE,
+			generation TEXT NOT NULL
+		)`);
 	}
 	claim(eventId: string, now: number): { state: "claimed"; claim: DeliveryClaim } | { state: "busy" | "terminal" | "failed" } {
 		const owner = crypto.randomUUID();
@@ -36,6 +40,32 @@ export class DeliveryLedger {
 	finish(eventId: string, owner: string, status: DeliveryStatus, reason: FailureReason | null, now: number, retryAt = 0): boolean {
 		return [...this.sql.exec(`UPDATE notification_deliveries SET status = ?, failure_reason = ?, updated_at = ?, delivered_at = ?, owner = NULL, lease_until = ? WHERE event_id = ? AND owner = ? AND status = 'sending' AND lease_until > ? RETURNING event_id`, status, reason, now, status === "delivered" ? now : null, retryAt, eventId, owner, now)].length === 1;
 	}
+	/** One explicit replay per event, tied to the currently active generation. */
+	prepareRecovery(eventId: string, generation: string, now: number): boolean {
+		const row = [...this.sql.exec<Row>("SELECT * FROM notification_deliveries WHERE event_id = ?", eventId)][0];
+		const prior = [...this.sql.exec("SELECT generation FROM notification_delivery_recoveries WHERE event_id = ?", eventId)][0];
+		if (prior) return prior.generation === generation && row?.status === "pending" && row.attempts === 0;
+		if (row && (row.status !== "failed" || row.lease_until > now || (row.generation !== null && row.generation !== generation))) return false;
+		this.sql.exec(`INSERT INTO notification_deliveries (event_id, status, generation, updated_at)
+			VALUES (?, 'pending', ?, ?)
+			ON CONFLICT(event_id) DO UPDATE SET status = 'pending', attempts = 0, owner = NULL,
+			lease_until = 0, generation = excluded.generation, updated_at = excluded.updated_at, failure_reason = NULL`, eventId, generation, now);
+		this.sql.exec("INSERT INTO notification_delivery_recoveries (event_id, generation) VALUES (?, ?)", eventId, generation);
+		return true;
+	}
+
+	stats(now: number) {
+		const counts = [...this.sql.exec(`SELECT status, failure_reason, COUNT(*) AS count, MIN(updated_at) AS oldest
+			FROM notification_deliveries GROUP BY status, failure_reason ORDER BY status, failure_reason`)].map(row => ({
+			status: row.status, reason: row.failure_reason, count: row.count,
+			oldestPendingSeconds: ["pending", "sending"].includes(String(row.status)) && typeof row.oldest === "number"
+				? Math.max(0, Math.floor((now - row.oldest) / 1000)) : null,
+		}));
+		const recentFailures = [...this.sql.exec(`SELECT event_id, status, attempts, failure_reason, updated_at
+			FROM notification_deliveries WHERE failure_reason IS NOT NULL ORDER BY updated_at DESC LIMIT 20`)];
+		return { counts, recentFailures };
+	}
+
 	cleanup(now: number) {
 		// Old Queue/DLQ events are rejected by age even after this tombstone expires.
 		this.sql.exec("DELETE FROM notification_deliveries WHERE updated_at < ? AND (status != 'sending' OR lease_until <= ?)", now - DELIVERY_RETENTION_MS, now);
