@@ -63,6 +63,15 @@ test("normal and failure notifications use masked fields, plain text, bounded pa
 	}
 });
 
+test("ordinary Telegram notifications redact context-masked links and retain sender address", () => {
+ const mail = { ...context(), subject: "架空の通知 example[verification code].net/reset/synthetic-tail" };
+ const {text} = telegramMessage(event, mail, origin, start);
+ assert.ok(text.includes("件名: 架空の通知 [link]"));
+ assert.ok(text.includes("差出人: sender@example.net"));
+ assert.ok(text.includes(emailLink(origin, mailboxId, emailId)));
+ assert.ok(!text.includes("synthetic-tail"));
+});
+
 test("OTP display/copy is consented, selected, fresh and never available on classification failure", () => {
 	const code = String(700000 + 65432);
 	const c: any = { ...context(), verificationCode: code };
@@ -272,4 +281,24 @@ test("stable-ID route waits for a fresh folder read and renders loading/deleted 
 	assert.deepEqual(selections, [emailId]);
 	query = { isError: true, isFetching: false };
 	assert.match(render(), /Could not open this email/);
+});
+
+test("summary success and failure preserve deterministic destination, warning, OTP and delivery fallback",async()=>{
+ for(const bad of [false,true]){const h=setup();try{const c={...context(),settings:{...context().settings,summariesEnabled:true}};h.mail(c);let calls=0;
+ const outcome=await deliverEvent({...event,type:"email.received.triage_failed",disposition:null},h.store,h.inbox,origin,{now:h.now,fetcher:h.fetcher,summary:{model:"@cf/google/gemma-4-26b-a4b-it",ai:{run:async()=>{calls++;if(bad)throw Error("synthetic");return{response:"架空の会議は明日です。"};}}}});
+ assert.equal(outcome.action,"ack");assert.equal(calls,1);assert.equal(h.requests.length,1);assert.match(h.requests[0].body.text,/分類失敗/);assert.equal(h.requests[0].body.text.includes("要約:"),!bad);assert.equal(h.requests[0].body.chat_id,integration().chatId);assert.equal(h.row()!.status,"delivered");
+ }finally{h.db.close();}}
+});
+test("summary delay cannot bypass latest consent, generation, ownership or OTP expiry",async()=>{
+ for(const change of ["off","summary-off","generation","lease","otp","content"]){const h=setup();try{const code=String(234000+567);const c={...context(),verificationCode:code,settings:{notificationsEnabled:true,includeVerificationCodes:true,summariesEnabled:true}};h.mail(c);if(change==="otp")h.advance(OTP_TTL_MS-1000);
+ const result=await deliverEvent(event,h.store,h.inbox,origin,{now:h.now,fetcher:h.fetcher,summary:{model:"@cf/google/gemma-4-26b-a4b-it",ai:{run:async()=>{
+ if(change==="off")h.mail({...c,settings:{...c.settings,notificationsEnabled:false}});
+ if(change==="summary-off")h.mail({...c,settings:{...c.settings,summariesEnabled:false}});
+ if(change==="generation")h.active({...integration(),generation:"generation-2"});
+ if(change==="lease")h.advance(LEASE_MS);
+ if(change==="otp")h.advance(1000);
+ if(change==="content")h.mail({...c,plainText:"更新した架空本文"});
+ return {response:"架空の会議は明日です。"};}}}});
+ if(["off","generation","lease"].includes(change)){assert.equal(h.requests.length,0);}else{assert.equal(result.action,"ack");assert.equal(h.requests.length,1);if(change==="otp"){assert.ok(!h.requests[0].body.text.includes(`認証コード: ${code}`));assert.equal(h.requests[0].body.reply_markup,undefined);}else assert.ok(!h.requests[0].body.text.includes("要約:"));}
+ }finally{h.db.close();}}
 });

@@ -26,6 +26,7 @@ export default function SettingsRoute() {
 	const [showSendingActions, setShowSendingActions] = useState(true);
 	const [notificationsEnabled, setNotificationsEnabled] = useState(false);
 	const [includeVerificationCodes, setIncludeVerificationCodes] = useState(false);
+	const [summariesEnabled, setSummariesEnabled] = useState(false);
 	const [isSaving, setIsSaving] = useState(false);
 
 	useEffect(() => {
@@ -35,6 +36,7 @@ export default function SettingsRoute() {
 			setShowSendingActions(mailbox.settings?.showSendingActions !== false);
 			setNotificationsEnabled(mailbox.settings?.notificationsEnabled === true);
 			setIncludeVerificationCodes(mailbox.settings?.includeVerificationCodes === true);
+			setSummariesEnabled(mailbox.settings?.summariesEnabled === true);
 		}
 	}, [mailbox]);
 
@@ -47,6 +49,7 @@ export default function SettingsRoute() {
 			showSendingActions,
 			notificationsEnabled,
 			includeVerificationCodes,
+			summariesEnabled,
 			agentSystemPrompt: agentPrompt.trim(),
 		};
 		try {
@@ -107,6 +110,8 @@ export default function SettingsRoute() {
 				<div className="rounded-lg border border-kumo-line bg-kumo-base p-5 space-y-3">
 					<Checkbox label="Enable notifications" checked={notificationsEnabled} onCheckedChange={(checked) => setNotificationsEnabled(checked === true)} disabled={isSaving} />
 					<Checkbox label="Include verification codes" checked={includeVerificationCodes} onCheckedChange={(checked) => setIncludeVerificationCodes(checked === true)} disabled={isSaving || !notificationsEnabled} />
+					<Checkbox label="Include Japanese AI summary" checked={summariesEnabled} onCheckedChange={(checked) => setSummariesEnabled(checked === true)} disabled={isSaving || !notificationsEnabled} />
+					<p className="text-xs text-kumo-subtle">Summary is off by default and requires an evaluated model configured by the operator. Masked mail text is processed by Workers AI when enabled.</p>
 					<p className="text-xs text-kumo-subtle">Notifications require a separately configured notification service. Verification codes are excluded by default.</p>
 				</div>
 

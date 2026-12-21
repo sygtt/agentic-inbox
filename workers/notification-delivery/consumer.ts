@@ -3,6 +3,7 @@ import { EventSchema, MAX_ATTEMPTS, MAX_EVENT_AGE_MS } from "./contracts.ts";
 import type { DeliveryResult, DeliveryStore, FailureReason, InboxReader, VerifiedTelegramIntegration } from "./contracts.ts";
 import type { InboundNotificationEvent, NotificationEmailContext } from "../../shared/notifications.ts";
 import { telegramMessage } from "./message.ts";
+import { summarize, type SummaryOptions } from "./summary.ts";
 import { sendTelegram } from "./telegram.ts";
 
 function validIntegration(value: VerifiedTelegramIntegration | null, now: number): value is VerifiedTelegramIntegration {
@@ -12,7 +13,7 @@ function eligible(context: NotificationEmailContext | null, event: InboundNotifi
 	return !!context && context.mailboxId === event.mailboxId && context.emailId === event.emailId && context.settings.notificationsEnabled && !!context.folderId && !["trash", "spam", "draft", "sent"].includes(context.folderId) && !!context.receivedAt && Date.parse(context.receivedAt) >= Date.parse(integration.activatedAt) && Date.parse(event.occurredAt) >= Date.parse(integration.activatedAt);
 }
 
-export async function deliverEvent(raw: unknown, store: DeliveryStore, inbox: InboxReader, origin: string, options: { now?: () => number; fetcher?: typeof fetch } = {}): Promise<DeliveryResult> {
+export async function deliverEvent(raw: unknown, store: DeliveryStore, inbox: InboxReader, origin: string, options: { now?: () => number; fetcher?: typeof fetch; summary?: SummaryOptions } = {}): Promise<DeliveryResult> {
 	const now = options.now ?? Date.now;
 	const parsed = EventSchema.safeParse(raw);
 	// Retrying unknown contracts lets the configured Queue move them to the DLQ.
@@ -39,6 +40,8 @@ export async function deliverEvent(raw: unknown, store: DeliveryStore, inbox: In
 	try { context = await inbox.getEmailContext(event.mailboxId, event.emailId); } catch { return retry("context_unavailable"); }
 	if (!eligible(context, event, integration)) return finish("skipped", null);
 
+	const summarySource = JSON.stringify([context.subject, context.sender, context.plainText]);
+	const summary = await summarize(context, options.summary ?? {});
 	// Re-read both mutable snapshots just before sending; an in-flight call cannot be revoked.
 	try { context = await inbox.getEmailContext(event.mailboxId, event.emailId); } catch { return retry("context_unavailable"); }
 	let current: VerifiedTelegramIntegration | null;
@@ -46,7 +49,7 @@ export async function deliverEvent(raw: unknown, store: DeliveryStore, inbox: In
 	if (!current || !validIntegration(current, now()) || current.generation !== integration.generation || current.chatId !== integration.chatId || current.botToken !== integration.botToken || current.activatedAt !== integration.activatedAt || !eligible(context, event, current)) return finish("skipped", null);
 	// Renew ownership check after asynchronous reads. Never let a stale owner send.
 	if (!await store.bindGeneration(event.eventId, owner, current.generation, now())) return { action: "retry", delaySeconds: 60 };
-	const message = telegramMessage(event, context, origin, now());
+	const message = telegramMessage(event, context, origin, now(), context.settings.summariesEnabled === true && summarySource === JSON.stringify([context.subject, context.sender, context.plainText]) ? summary : undefined);
 	const sent = await sendTelegram(current, message, options.fetcher);
 	if (sent.ok) return finish("delivered", null);
 	return sent.retry ? retry(sent.reason, sent.retryAfter) : finish("failed", sent.reason);
