@@ -152,6 +152,9 @@ test("retry exhaustion keeps only selected event recoverable, using the same eve
 		assert.equal(await f.runner().requeue(mailboxId, emailId), false);
 		await f.runner().relay();
 		assert.deepEqual(f.emitted, [event]);
+		// The outbox permits one handoff even if the consumer ledger still has zero attempts.
+		assert.equal(await f.runner().requeue(mailboxId, emailId), false);
+		assert.equal(await f.runner().recoveryCandidate(mailboxId, emailId), null);
 	} finally { f.db.close(); }
 });
 

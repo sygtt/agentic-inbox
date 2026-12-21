@@ -752,6 +752,43 @@ no workers.dev or preview endpoint, attach this service binding:
   `alarm_schedule_failed` and `cron_repair_failed` are fixed log codes. Only
   committed notification intents are recoverable; no mail is backfilled.
 
+### One-shot operator CLI
+
+An authorized Cloudflare operator can use Wrangler's
+[remote service binding](https://developers.cloudflare.com/workers/local-development/#accessing-remote-durable-objectsworkflows-via-service-bindings)
+without an HTTP listener or deploying a maintenance Worker. Make a private,
+untracked Wrangler config containing the binding above with `"remote": true`
+on that binding, disable workers.dev/preview URLs, and point
+`NOTIFICATION_OPS_CONFIG` at it. Never commit this operator configuration or
+authenticate it in an untrusted environment. Use an approved test target first;
+the remote binding will make real calls to the named Worker. From the repository:
+
+```bash
+# Replace synthetic example values; use only the mailbox argument for stats.
+node --input-type=module - test@example.com <<'NODE'
+import { getPlatformProxy } from "wrangler";
+const [, , mailbox, email, confirm] = process.argv;
+const configPath = process.env.NOTIFICATION_OPS_CONFIG;
+if (!configPath || !mailbox || (email && confirm !== "replay-one-notification")) {
+  throw new Error("Use operator config and mailbox; replay needs UUID plus explicit confirmation.");
+}
+const proxy = await getPlatformProxy({ configPath, persist: false, remoteBindings: true });
+try {
+  const ops = proxy.env.NOTIFICATION_OPS;
+  const result = email ? await ops.replayOne(mailbox, email, confirm) : await ops.stats(mailbox);
+  console.log(JSON.stringify(result, null, 2));
+} finally {
+  await proxy.dispose();
+}
+NODE
+```
+
+For one explicit replay, append the selected email UUID and the literal
+`replay-one-notification` after the mailbox on the first command line. Do not
+consume or drain the DLQ to get identifiers; inspect retained records and metrics
+through the approved operator path. Only the local synthetic RPC tests were run;
+the remote binding and remote operator procedure require a separate canary.
+
 Review [Durable Object alarms](https://developers.cloudflare.com/durable-objects/api/alarms/).
 Test locally with `node --experimental-strip-types --test tests/notification-outbox.test.ts tests/notifications.test.ts tests/notification-delivery.test.ts`.
 No remote Queue/DLQ, credentials, test messages or deployment are needed to

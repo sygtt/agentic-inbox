@@ -729,7 +729,8 @@ retains rows for 30 days from last update; deletion of the email cascades.
 `NotificationOps`, a private named entrypoint on the notification Worker,
 reports bounded identifier-only failure records, counts and backlog age.
 One explicit replay reserves a single recovery for the same active generation,
-then requeues the canonical intent. It never uses an arbitrary raw DLQ payload.
+then requeues the canonical intent. The mailbox independently allows only one
+operator requeue even if the delivery Worker has not consumed the first. It never uses an arbitrary raw DLQ payload.
 The consumer checks current consent, age, generation, state and OTP TTL again.
 See DEVELOPMENT for operations, rollback and Cloudflare Free retention limits.
 

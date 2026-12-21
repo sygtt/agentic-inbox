@@ -130,7 +130,7 @@ export class NotificationOutbox {
 	}
 
 	async recoveryCandidate(mailboxId: string, emailId: string) {
-		const row = this.select("o.mailbox_id = ? AND o.email_id = ? AND o.status IN ('exhausted', 'queued')", mailboxId, emailId)[0];
+		const row = this.select("o.mailbox_id = ? AND o.email_id = ? AND o.operator_replays = 0 AND o.status IN ('exhausted', 'queued')", mailboxId, emailId)[0];
 		if (!row || EXCLUDED.has(row.folder_id) || this.now() - row.created_at_ms > MAX_EVENT_AGE_MS) return null;
 		return await this.notificationsEnabled(mailboxId) && row.received_at
 			? { event: outboxEvent(row), receivedAt: row.received_at } : null;
@@ -140,8 +140,8 @@ export class NotificationOutbox {
 	async requeue(mailboxId: string, emailId: string): Promise<boolean> {
 		if (!await this.recoveryCandidate(mailboxId, emailId)) return false;
 		const now = this.now();
-		return [...this.sql.exec(`UPDATE notification_outbox SET status = 'pending', attempts = 0, next_attempt_at = ?, updated_at = ?, last_error = NULL
-			WHERE mailbox_id = ? AND email_id = ? AND status IN ('exhausted', 'queued') AND created_at_ms >= ?
+		return [...this.sql.exec(`UPDATE notification_outbox SET status = 'pending', attempts = 0, operator_replays = 1, next_attempt_at = ?, updated_at = ?, last_error = NULL
+			WHERE mailbox_id = ? AND email_id = ? AND operator_replays = 0 AND status IN ('exhausted', 'queued') AND created_at_ms >= ?
 			AND EXISTS (SELECT 1 FROM emails WHERE id = ? AND folder_id NOT IN ('trash', 'spam', 'draft', 'sent')) RETURNING email_id`,
 			now, now, mailboxId, emailId, now - MAX_EVENT_AGE_MS, emailId)].length === 1;
 	}
