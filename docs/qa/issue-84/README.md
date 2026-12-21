@@ -27,7 +27,9 @@ tests substitute synthetic runtime values. Do not substitute real mail or codes.
 Tests cover consent OFF/missing binding/model, strict boolean validation, bounded
 masked input, tools absent, both candidate response shapes, length/line/format/
 URL/code rejection, provider errors/timeout fallback, consent/content/generation/
-owner changes while waiting and OTP expiration. Mocked success is not model evaluation.
+owner changes while waiting and OTP expiration. The mock binding also checks
+that private URL paths and fragments are removed after the context RPC masks
+hostname digits, including when a URL has no scheme. Mocked success is not model evaluation.
 Settings component checks retain the current loading/error/save-failure path and
 exercise the new default-OFF consent. Real browser layout was not re-tested here.
 

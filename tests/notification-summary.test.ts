@@ -44,9 +44,26 @@ test("offline evaluator distinguishes mock from measured usage and does not emit
  assert.equal(result[0].elapsedMs,null);assert.equal(result[0].estimatedUsage,null);assert.equal(result[0].semanticChecks,null);assert.ok(!JSON.stringify(result).includes("架空の会議"));
  assert.throws(()=>estimate("unknown",100,10));assert.throws(()=>evaluate([{synthetic:false}],fixtures));
 });
-test("URLs containing digits survive context masking without leaking a tail",async()=>{
+test("summary requests omit private links even after upstream code masking",async()=>{
  const {readNotificationContext}=await import("../workers/notifications/context.ts");
- const url="https://example.net/reset/2026?value=synthetic-secret";
- const ctx=await readNotificationContext({BUCKET:{get:async()=>({json:async()=>({notificationsEnabled:true,includeVerificationCodes:false,summariesEnabled:true})})},MAILBOX:{idFromName:(n:string)=>n,get:()=>({getNotificationSource:async(id:string)=>({id,folder_id:"inbox",date:new Date().toISOString(),subject:"Reset "+url,sender:"sender@example.net",body:"Open "+url,features_json:null})})}} as any,"test@example.com","12345678-1234-4234-8234-000000000001");
- assert.ok(ctx);assert.ok(!JSON.stringify(summaryInput(ctx)).includes("synthetic-secret"));
+ const links=[
+  "https://example.net/reset/2026?value=synthetic-tail-a",
+  "example2026.net/reset/synthetic-tail-b",
+  "2026.example.net/reset/synthetic-tail-c",
+  "example.net2026/reset/synthetic-tail-d",
+  "example2026.net#synthetic-tail-e",
+ ];
+ const ctx=await readNotificationContext({BUCKET:{get:async()=>({json:async()=>({notificationsEnabled:true,includeVerificationCodes:false,summariesEnabled:true})})},MAILBOX:{idFromName:(n:string)=>n,get:()=>({getNotificationSource:async(id:string)=>({id,folder_id:"inbox",date:new Date().toISOString(),subject:"架空の件名 "+links[1],sender:"sender@example.net",body:"架空の確認です。 "+links.join(" "),features_json:null})})}} as any,"test@example.com","12345678-1234-4234-8234-000000000001");
+ assert.ok(ctx);
+ assert.ok(ctx.plainText.includes("[verification code]"));
+ const assertMasked=(value:unknown)=>{
+  const serialized=JSON.stringify(value);
+  assert.ok(serialized.includes("架空の確認です。"));
+  assert.ok(serialized.includes("[link]"));
+  assert.ok(!serialized.includes("synthetic-tail-"));
+ };
+ assertMasked(summaryInput(ctx));
+ let sent:unknown;
+ assert.equal(await summarize(ctx,{model:SUMMARY_MODELS[0],ai:{run:async(_model,input)=>{sent=input.messages;return{response:"確認が必要です。"};}}}),"確認が必要です。");
+ assertMasked(sent);
 });

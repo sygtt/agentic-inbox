@@ -4,7 +4,14 @@ export const SUMMARY_TIMEOUT_MS = 1500;
 export const SUMMARY_MODELS = ["@cf/google/gemma-4-26b-a4b-it", "@cf/ibm-granite/granite-4.0-h-micro"] as const;
 export interface SummaryAI { run(model: string, input: Record<string, unknown>): Promise<unknown> }
 export interface SummaryOptions { ai?: SummaryAI; model?: string }
-const URL_PATTERN = /(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/:?]\S*)?/gi;
+// The context RPC may already have masked a numeric part of a hostname. The
+// compact marker is a hostname atom for redaction only, never for navigation.
+const HOST_LABEL = String.raw`(?:[a-z0-9-]|\[code\])+`;
+const HOST_END = String.raw`(?:[a-z0-9-]*\[code\](?:[a-z0-9-]|\[code\])*|[a-z]{2,})`;
+const URL_PATTERN = new RegExp(
+ String.raw`(?:[a-z][a-z0-9+.-]*://|www\.)\S+|(?<![a-z0-9.-])(?:${HOST_LABEL}\.)+${HOST_END}(?:[/:?#]\S*)?`,
+ "gi",
+);
 function clean(value: string, limit: number, code?: string) {
  let text=value.normalize("NFKC").replaceAll("[verification code]","[code]");
  if(code)text=text.replaceAll(code,"[code]");

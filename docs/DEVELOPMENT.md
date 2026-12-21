@@ -792,13 +792,28 @@ Sources reviewed 2026-12-09: [Telegram deep linking](https://core.telegram.org/b
 [named private RPC](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/).
 Telegram retains updates at most 24 hours; pairing's five-minute TTL is shorter.
 
+### Jev model rollout check
+
+Run `node --experimental-strip-types scripts/compare-jev-models.ts` to preview
+the six synthetic Japanese email cases without contacting the provider. To
+compare live results, supply `TYPESAFE_API_KEY` from a test workspace and add
+`--live` (12 billable requests). No mailbox, Cloudflare service, or actual
+mail data is involved. The command prints the model versions and final
+dispositions under the default policy and exits nonzero on a provider or
+schema error, a model mismatch, or a must-see message filed by the new model.
+
+Review disposition differences, and check any custom mailbox policies
+separately against synthetic cases before releasing. This is a smoke test,
+not a benchmark. To roll back a release, redeploy the previous known-good
+Worker version; this changes new evaluations only, not any moves already made.
+
 ## Offline summary setup and evaluation (Phase 4)
 
 The isolated notification summary pipeline leaves Jev classification, disposition, OTP extraction, routing and mailbox data unchanged. Optional strict boolean `summariesEnabled` defaults OFF, is disabled in Settings while notifications are OFF, and preserves unrelated settings and failed-save behavior. Legacy settings and older code ignore the additive JSON key; there is no database migration.
 
 The notification Worker accepts an optional Workers AI `AI` binding and `NOTIFICATION_SUMMARY_MODEL` set to one of the two documented candidates. Neither binding nor model is enabled in committed configuration; there is no default model. Both current mailbox consents and explicit operator model selection are required before any inference. The model is not selected or evaluated in this implementation. No resource, Secret, production configuration or deployment is performed.
 
-`summary.ts` sends only bounded, code/URL-masked subject, sender and plain text as untrusted data; no identifiers, display OTP, tools or destination capability. Output must be Japanese plain text, one sentence <=100 Unicode characters, without control/format characters, links or numeric code candidates. Errors, timeout or invalid output produce the existing notification without a summary and do not trigger delivery retries. A 1500ms wait bounds latency but cannot promise cancellation of remote computation. No summary/prompt/response is logged or persisted.
+`summary.ts` sends only bounded, code/URL-masked subject, sender and plain text as untrusted data; no identifiers, display OTP, tools or destination capability. Link redaction also recognizes the context RPC's code placeholder inside hostnames. Output must be Japanese plain text, one sentence <=100 Unicode characters, without control/format characters, links or numeric code candidates. Errors, timeout or invalid output produce the existing notification without a summary and do not trigger delivery retries. A 1500ms wait bounds latency but cannot promise cancellation of remote computation. No summary/prompt/response is logged or persisted.
 
 Summary generation precedes the existing final reread of settings, folder, content and integration generation plus claim-owner renewal. Changed content or summary consent discards the summary; disabled notifications or changed generation skip delivery. Deterministic warning, trusted link, current destination and fresh validated OTP are outside AI control. Existing five-minute OTP rules still apply after waiting.
 

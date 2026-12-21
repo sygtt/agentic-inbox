@@ -894,7 +894,7 @@ actions under operator control.
 ### Behavior
 
 - A new inbound message is evaluated through a small Jev provider boundary.
-- The active provider calls TypeSafe's direct System One API with the pinned `jev-1.13.0` model.
+- The active provider calls TypeSafe's direct System One API with the pinned `jev-1.16.0` LTS model. This is a model-only change: the API, response schema, policy thresholds and persisted analyses are unchanged.
 - A future provider such as OpenRouter can replace that adapter without changing feature extraction, response validation, policy, or persistence.
 - The bounded current-email and recent-thread state is validated into versioned structured features.
 - A deterministic policy stores the predicted disposition and applies an `agent`-provenance `disposition:*` tag.
@@ -1238,7 +1238,7 @@ The isolated notification summary pipeline leaves Jev classification, dispositio
 
 The notification Worker accepts an optional Workers AI `AI` binding and `NOTIFICATION_SUMMARY_MODEL` set to one of the two documented candidates. Neither binding nor model is enabled in committed configuration; there is no default model. Both current mailbox consents and explicit operator model selection are required before any inference. The model is not selected or evaluated in this implementation. No resource, Secret, production configuration or deployment is performed.
 
-`summary.ts` sends only bounded, code/URL-masked subject, sender and plain text as untrusted data; no identifiers, display OTP, tools or destination capability. Output must be Japanese plain text, one sentence <=100 Unicode characters, without control/format characters, links or numeric code candidates. Errors, timeout or invalid output produce the existing notification without a summary and do not trigger delivery retries. A 1500ms wait bounds latency but cannot promise cancellation of remote computation. No summary/prompt/response is logged or persisted.
+`summary.ts` sends only bounded, code/URL-masked subject, sender and plain text as untrusted data; no identifiers, display OTP, tools or destination capability. Link redaction also recognizes the context RPC's code placeholder inside hostnames. Output must be Japanese plain text, one sentence <=100 Unicode characters, without control/format characters, links or numeric code candidates. Errors, timeout or invalid output produce the existing notification without a summary and do not trigger delivery retries. A 1500ms wait bounds latency but cannot promise cancellation of remote computation. No summary/prompt/response is logged or persisted.
 
 Summary generation precedes the existing final reread of settings, folder, content and integration generation plus claim-owner renewal. Changed content or summary consent discards the summary; disabled notifications or changed generation skip delivery. Deterministic warning, trusted link, current destination and fresh validated OTP are outside AI control. Existing five-minute OTP rules still apply after waiting.
 
